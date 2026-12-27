@@ -1,0 +1,9 @@
+config.json
+data/
+bin/
+.cache/
+reference/
+*.exe
+.spdhelper-update-*/
+
+*.log

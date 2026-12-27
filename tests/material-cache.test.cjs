@@ -1,0 +1,672 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const vm=require('node:vm');
+const data=require('../web/material-cache.js');
+function row(id,enabled='是',purchase='是',temporary='否',name='导管'){
+ const value=Array(26).fill('');Object.assign(value,{0:String(id),2:'00123',3:enabled,4:'否',5:purchase,6:temporary,7:name,8:'0.5mm',15:'同名供方',16:'厂家',17:'证001'});return value;
+}
+function dataset(rows,suppliers=rows.map(()=>'supplier-a')){return {columns:Array.from({length:26},(_,i)=>String(i)),rows,supplier_ids:suppliers,total:rows.length,fetched_at:'2026-12-25T00:00:00Z'};}
+test('default filters, literal text, numeric IDs and exact supplier IDs',()=>{
+ const all=dataset([row(1),row(2,'否'),row(3,'是','否'),row(4,'是','是','是'),row(5,'是','是','否','导管%_')],['a','a','a','a','b']);
+ assert.deepEqual(data.indexes(all,data.defaults()),[0,2,3,4]);
+ assert.deepEqual(data.indexes(all,{supplier_id:'b'}),[4]);
+ assert.deepEqual(data.indexes(all,{spd_id:'00001'}),[0]);
+ assert.deepEqual(data.indexes(all,{name:'%_'}),[4]);
+ assert.equal(data.indexes(all,{}).length,5);
+ assert.throws(()=>data.indexes(all,{spd_id:'1 OR 1=1'}));
+ assert.equal(data.valid({...all,supplier_ids:[]}),false);
+});
+test('filtered refresh preserves other ranges and full refresh replaces everything',()=>{
+ const old=dataset([row(1),row(2,'否'),row(3,'是','否')]);
+ const fresh=dataset([row(1,'是','是','否','新名称'),row(4)]);
+ const merged=data.merge(old,fresh,data.defaults());
+ assert.deepEqual(merged.rows.map(r=>r[0]),['1','2','4']);
+ assert.equal(merged.rows[0][7],'新名称');
+ assert.deepEqual(data.indexes(merged,data.defaults()),[0,2]);
+ assert.equal(data.merge(old,dataset([]),{}).rows.length,0);
+ const previouslyOutside=dataset([row(1,'否')]);
+ assert.equal(data.merge(previouslyOutside,dataset([row(1)]),{enabled:'yes'}).rows.length,1);
+});
+test('combined keyword matches substrings of ID OR name OR specification',()=>{
+ const first=row(123,'是','是','否','输液器'),second=row(124,'是','是','否','123 号导管'),third=row(125,'是','是','否','针头');first[8]='0.5mm';second[8]='10mm';third[8]='123 mm';
+ const all=dataset([first,second,third]);
+ assert.deepEqual(data.indexes(all,{keyword:'123'}),[0,1,2]);
+ assert.deepEqual(data.indexes(all,{keyword:'000123'}),[]);
+ assert.deepEqual(data.indexes(all,{keyword:'0.5mm'}),[0]);
+ assert.deepEqual(data.indexes(all,{keyword:'导管'}),[1]);
+ assert.deepEqual(data.indexes(all,{keyword:'9223372036854775808'}),[]);
+ assert.equal(data.hasFilters({keyword:'123'}),true);
+ const middleID=row(8125903),nameMatch=row(4,'是','是','否','导管1259'),specMatch=row(5);specMatch[8]='1259mm';
+ const fuzzy=dataset([row(1259),middleID,nameMatch,specMatch,row(6)]);
+ assert.deepEqual(data.indexes(fuzzy,{keyword:'1259'}),[0,1,2,3]);
+});
+test('all browser scripts parse',()=>{
+ for(const name of ['app.js','pickers.js','logistics.js','consumption-summary.js','logistics-catalog.js','material-cache.js','materials-page.js','dept-import.js','change-bills.js','epc.js'])new vm.Script(fs.readFileSync(path.join(__dirname,'../web',name),'utf8'),{filename:name});
+});
+test('material type filter preserves other cached types during refresh',()=>{
+ const rows=[row(1),row(2),row(3),row(4)];['低值','高值','试剂','未知'].forEach((type,i)=>rows[i][9]=type);
+ const all=dataset(rows);assert.deepEqual(data.indexes(all,{pur_mode:'10'}),[0]);assert.deepEqual(data.indexes(all,{pur_mode:'20'}),[1]);assert.deepEqual(data.indexes(all,{pur_mode:'60'}),[2]);assert.equal(data.indexes(all,{pur_mode:''}).length,4);
+ const merged=data.merge(all,dataset([rows[1]]),{pur_mode:'20'});assert.equal(merged.rows.length,4);
+});
+
+class Element{
+ classList={
+  add:(...names)=>{this.className=[this.className,...names].filter(Boolean).join(' ');},
+  toggle:(name,enabled)=>{const classes=new Set(this.className.split(' '));if(enabled)classes.add(name);else classes.delete(name);this.className=[...classes].join(' ');}
+ };
+ constructor(tag){this.tagName=tag;this.children=[];this.parent=null;this.listeners={};this.name='';this.disabled=false;this.textContent='';this.style={setProperty(key,value){this[key]=value;}};}
+ get isConnected(){return !!this.root||!!this.parent?.isConnected;}
+ append(...nodes){for(const node of nodes){node.parent=this;this.children.push(node);}}
+ prepend(...nodes){for(const node of nodes)node.parent=this;this.children.unshift(...nodes);}
+ replaceChildren(...nodes){for(const node of this.children)node.parent=null;this.children=[];this.append(...nodes);}
+ setAttribute(){}
+ removeAttribute(){}
+ select(){}
+ focus(){for(const fn of this.listeners.focus||[])fn();}
+ scrollIntoView(){}
+ showModal(){this.open=true;}
+ close(){this.open=false;}
+ addEventListener(name,fn){(this.listeners[name]??=[]).push(fn);}
+ querySelectorAll(tag){const result=[];for(const node of this.children){if(node.tagName===tag)result.push(node);result.push(...node.querySelectorAll(tag));}return result;}
+ get value(){if(this.tagName==='select')return this._value??this.children[0]?.value??'';return this._value??'';}
+ set value(value){this._value=String(value);}
+ remove(){if(this.parent)this.parent.children=this.parent.children.filter(n=>n!==this);this.parent=null;}
+ click(){}
+}
+class FormDataMock{
+ constructor(form){this.values=[...form.querySelectorAll('input'),...form.querySelectorAll('select')].filter(el=>el.name&&!el.disabled).map(el=>[el.name,el.value]);}
+ [Symbol.iterator](){return this.values[Symbol.iterator]();}
+}
+async function settle(){for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));}
+function pageHarness(cached=null,suppliers=[{id:'supplier-a',name:'同名供方'}],departmentAPI=null,browser={cookies:new Map(),session:new Map()}){
+ const requests=[],saved=[],exports=[],alerts=[],all=dataset([row(1),row(2,'否'),row(3,'是','否'),row(4,'是','是','是')]);
+ const content=new Element('section');content.root=true;
+ const documentMock={body:content,get cookie(){return [...browser.cookies].map(([key,value])=>key+'='+value).join('; ');},set cookie(value){const entry=value.split(';')[0],separator=entry.indexOf('=');browser.cookies.set(entry.slice(0,separator),entry.slice(separator+1));}};
+ const sessionStorage={getItem:key=>browser.session.get(key)??null,setItem:(key,value)=>browser.session.set(key,value),removeItem:key=>browser.session.delete(key)};
+ const context=vm.createContext({console,sessionStorage,Option:class extends Element{constructor(text,value){super("option");this.textContent=text;this.value=value;}},FormData:FormDataMock,URLSearchParams,AbortController,setTimeout:()=>0,clearTimeout(){},currentUser:{username:'alice'},document:documentMock,alert:message=>alerts.push(message),URL:{createObjectURL:()=>'',revokeObjectURL(){}},showLogin:message=>{throw new Error(message);},el:(tag,cls,text)=>{const value=new Element(tag);value.className=cls||'';if(text!==undefined)value.textContent=text;return value;},api:async(url,options)=>{requests.push(url);if(url.startsWith('/api/dept-import')&&departmentAPI)return departmentAPI(url,options);if(url==='/api/materials/suppliers')return {suppliers};if(url==='/api/materials/layout'){if(options?.method==='PUT')browser.layout=JSON.parse(options.body);return browser.layout||null;}return all;},fetch:async(url,options)=>{exports.push({url,body:JSON.parse(options.body)});return {ok:true,blob:async()=>({})};}});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/material-cache.js'),'utf8'),context);
+ context.MaterialData.load=async()=>cached;context.MaterialData.save=async(account,value)=>saved.push({account,value});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/pickers.js'),'utf8'),context);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/dept-import.js'),'utf8'),context);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/change-bills.js'),'utf8'),context);
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/materials-page.js'),'utf8'),context);
+ context.content=content;vm.runInContext('renderMaterials(content)',context);
+ return {context,content,requests,saved,exports,alerts,state:()=>vm.runInContext('materialState',context)};
+}
+test('page auto-loads full snapshot once; input and pagination stay local; refresh sends source filters; export uses cached rows',async()=>{
+ const h=pageHarness();await settle();assert.equal(h.requests.filter(url=>url==='/api/materials/snapshot').length,1);
+ assert.equal(h.state().indexes.length,3);assert.equal(h.saved[0].account,'alice');
+ const form=h.content.querySelectorAll('form')[0],name=form.querySelectorAll('input').find(el=>el.name==='keyword'),enabled=form.querySelectorAll('select').find(el=>el.name==='enabled');
+ const before=h.requests.length;name.value='导管';form.listeners.input[0]();enabled.value='';form.listeners.change[0]();assert.equal(h.requests.length,before);
+ name.value='';form.listeners.input[0]();assert.equal(h.state().indexes.length,4);
+ const next=h.content.querySelectorAll('button').find(el=>el.textContent==='下一页');next.onclick();assert.equal(h.requests.length,before);
+ await form.listeners.submit[0]({preventDefault(){}});assert.ok(h.requests.at(-1).startsWith('/api/materials/snapshot?'));
+ assert.equal(new URLSearchParams(h.requests.at(-1).split('?')[1]).get('purchasable'),'');assert.equal(new URLSearchParams(h.requests.at(-1).split('?')[1]).get('temporary'),'');
+ const after=h.requests.length,exportButton=h.content.querySelectorAll('button').find(el=>el.textContent==='导出耗材目录');exportButton.onclick();const exportDialog=h.content.querySelectorAll('dialog')[0];await exportDialog.querySelectorAll('button').find(button=>button.textContent==='确定').onclick();
+ assert.equal(h.requests.length,after);assert.equal(h.exports[0].url,'/api/materials/export-local');assert.equal(h.exports[0].body.rows.length,h.state().indexes.length);
+});
+test('a valid account-local cache avoids snapshot database requests on revisit',async()=>{
+ const h=pageHarness({...dataset([row(1),row(2,'否')]),complete:true});await settle();
+ assert.equal(h.requests.filter(url=>url.includes('/snapshot')).length,0);assert.equal(h.state().indexes.length,1);
+ vm.runInContext('resetMaterials()',h.context);assert.equal(h.state().data,null);assert.equal(h.state().indexes.length,0);
+});
+test('supplier combobox narrows locally, selects IDs, handles no matches and clears selection',async()=>{
+ const suppliers=[{id:'a',name:'华润医疗'},{id:'b',name:'龙飞医疗'},{id:'c',name:'龙飞药械'}];
+ const h=pageHarness({...dataset([row(1),row(2),row(3)],['a','b','c']),complete:true},suppliers);await settle();
+ const form=h.content.querySelectorAll('form')[0],inputs=form.querySelectorAll('input');assert.ok(inputs.some(input=>input.name==='keyword'));assert.ok(!inputs.some(input=>['spd_id','name','specification'].includes(input.name)));
+ const combo=inputs.find(input=>input.id==='filter-supplier'),options=h.content.querySelectorAll('div').find(el=>el.id==='supplier-options');const requests=h.requests.length;
+ combo.focus();combo.value='龙飞';let stopped=false;combo.listeners.input[0]({stopPropagation(){stopped=true;}});assert.ok(stopped);assert.equal(options.children.length,3);
+ options.children[1].onclick();assert.equal(h.state().draft.supplier_id,'b');assert.equal(h.state().indexes.length,1);assert.equal(combo.value,'龙飞医疗');
+ combo.value='不存在';combo.listeners.input[0]({stopPropagation(){}});combo.listeners.keydown[0]({key:'Enter',preventDefault(){},stopPropagation(){}});assert.equal(h.state().draft.supplier_id,'b');combo.listeners.blur[0]();assert.equal(combo.value,'龙飞医疗');
+ combo.focus();combo.value='药械';combo.listeners.input[0]({stopPropagation(){}});for(let i=0;i<2;i++)combo.listeners.keydown[0]({key:'ArrowDown',preventDefault(){},stopPropagation(){}});combo.listeners.keydown[0]({key:'Enter',preventDefault(){},stopPropagation(){}});assert.equal(h.state().draft.supplier_id,'c');
+ const clear=h.content.querySelectorAll('button').find(button=>button.className==='supplier-clear');clear.onclick();assert.equal(h.state().draft.supplier_id,'');assert.equal(h.state().indexes.length,3);assert.equal(h.requests.length,requests);
+});
+test('table row selection, page selection and filtered-table selection stay consistent across pages',async()=>{
+ const rows=Array.from({length:45},(_,i)=>row(i===44?1:i+1));rows.push(row(999,'否'));
+ const h=pageHarness({...dataset(rows),complete:true});await settle();const requestCount=h.requests.length;
+ const api=h.context.MaterialSelection;
+ const findInput=id=>h.content.querySelectorAll('input').find(input=>input.id===id);
+ const rowChecks=()=>h.content.querySelectorAll('tbody')[0].querySelectorAll('input');
+ const headerCheck=()=>h.content.querySelectorAll('thead')[0].querySelectorAll('input')[0];
+ const pageSize=h.content.querySelectorAll('select').find(select=>!select.name);pageSize.value='20';pageSize.onchange();
+ let checks=rowChecks();checks[0].checked=true;checks[0].onchange();assert.equal(api.getSelectedRows().length,1);assert.equal(headerCheck().indeterminate,true);assert.equal(findInput('select-material-all').indeterminate,true);assert.equal(h.content.querySelectorAll('tbody')[0].children[0].className,'selected-row');
+ const pageSelect=findInput('select-material-page');pageSelect.checked=true;pageSelect.onchange();assert.equal(api.getSelectedRows().length,20);assert.equal(headerCheck().checked,true);
+ const next=h.content.querySelectorAll('button').find(button=>button.textContent==='下一页'),prev=h.content.querySelectorAll('button').find(button=>button.textContent==='上一页');next.onclick();assert.equal(rowChecks().length,20);assert.equal(pageSelect.checked,false);
+ checks=rowChecks();checks[0].checked=true;checks[0].onchange();assert.equal(api.getSelectedRows().length,21);prev.onclick();assert.equal(pageSelect.checked,true);headerCheck().checked=false;headerCheck().onchange();assert.equal(api.getSelectedRows().length,1);next.onclick();assert.equal(rowChecks()[0].checked,true);
+ const all=findInput('select-material-all');all.checked=true;all.onchange();assert.equal(api.getSelectedRows().length,45);assert.equal(api.getSelectedIDs().length,44);assert.ok(!api.getSelectedIDs().includes('999'));assert.equal(all.checked,true);
+ const selected=api.getSelectedRows();assert.equal(selected[0].spd_id,'1');assert.equal(selected[0].supplier_id,'supplier-a');selected[0].row[0]='mutated';assert.equal(h.state().data.rows[0][0],'1');
+ pageSize.value='100';pageSize.onchange();assert.equal(rowChecks().length,45);assert.equal(headerCheck().checked,true);checks=rowChecks();checks[0].checked=false;checks[0].onchange();assert.equal(api.getSelectedRows().length,44);assert.equal(all.indeterminate,true);
+ const clear=h.content.querySelectorAll('button').find(button=>button.textContent==='清空选择');clear.onclick();assert.equal(api.getSelectedRows().length,0);assert.equal(all.indeterminate,false);assert.equal(clear.disabled,true);assert.equal(api.setSelected(45),false);assert.equal(h.requests.length,requestCount);
+});
+test('selection clears on filter changes, database refresh and logout',async()=>{
+ const h=pageHarness({...dataset([row(1),row(2)]),complete:true});await settle();const api=h.context.MaterialSelection,form=h.content.querySelectorAll('form')[0],keyword=form.querySelectorAll('input').find(input=>input.name==='keyword');
+ api.selectAll();assert.equal(api.getSelectedRows().length,2);keyword.value='1';form.listeners.input[0]();assert.equal(api.getSelectedRows().length,0);api.selectAll();assert.equal(api.getSelectedRows().length,1);
+ await form.listeners.submit[0]({preventDefault(){}});assert.equal(api.getSelectedRows().length,0);api.selectAll();assert.ok(api.getSelectedRows().length>0);vm.runInContext('resetMaterials()',h.context);assert.equal(api.getSelectedRows().length,0);
+});
+test('department modal requires products, searches/selects departments and alerts final progress result',async()=>{
+ let submission=null;
+ const departments=[{id:'d1',name:'临床一科',code:'01'},{id:'d2',name:'临床二科',code:'02'},{id:'d3',name:'行政科',code:'03'}];
+ const h=pageHarness({...dataset([row(1),row(1)]),complete:true},[],async(url,options)=>{
+  if(url.endsWith('/departments'))return {departments};
+  if(url==='/api/dept-import/jobs'){submission=JSON.parse(options.body);return {id:'job-one',status:'queued',percent:0,completed:0,total:2,eligible:1,disabled:0,stage:'准备',results:[]};}
+  return {id:'job-one',status:'completed',percent:100,completed:2,total:2,eligible:1,disabled:0,missing:0,stage:'完成',results:[{name:'临床一科',status:'success',imported:1,existing:0,maintained:1,skipped:0,message:'完成'},{name:'临床二科',status:'success',imported:1,existing:0,maintained:1,skipped:0,message:'完成'}]};
+ });await settle();
+ const button=h.content.querySelectorAll('button').find(item=>item.textContent==='批量导入科室');assert.equal(button.disabled,true);h.context.MaterialSelection.selectAll();assert.equal(button.disabled,false);button.onclick();await settle();
+ const dialog=h.content.querySelectorAll('dialog')[0];assert.ok(dialog.open);const confirm=dialog.querySelectorAll('button').find(item=>item.textContent==='确定导入');assert.equal(confirm.disabled,true);
+ const presets=dialog.querySelectorAll('button').filter(item=>item.textContent.startsWith('批量选择'));assert.equal(presets.length,3);assert.ok(presets.every(item=>item.disabled));
+ const search=dialog.querySelectorAll('input').find(item=>item.type!=='checkbox'),list=dialog.querySelectorAll('div').find(item=>item.className==='dept-picker-list');search.value='临床';search.listeners.input[0]();assert.equal(list.children.length,2);
+ const all=dialog.querySelectorAll('input').find(item=>item.type==='checkbox');all.checked=true;all.onchange();assert.equal(confirm.disabled,true);const size=dialog.querySelectorAll('select').find(item=>item.name==='package-size');size.value='min';size.onchange();assert.equal(confirm.disabled,false);await confirm.onclick();await settle();assert.equal(submission.products.length,1);assert.deepEqual(submission.department_ids,['d1','d2']);assert.deepEqual(submission.package,{size:'min',consume_mode:10,allow_non_stock:false,overwrite:false});assert.equal(dialog.querySelectorAll('progress')[0].value,'100');assert.equal(h.alerts.length,1);assert.ok(h.alerts[0].includes('成功科室：2'));
+ const close=dialog.querySelectorAll('button').find(item=>item.textContent==='关闭');assert.equal(close.disabled,false);close.onclick();assert.equal(h.context.DepartmentImport.isOpen(),false);
+});
+
+test('reload restores material filters, page size, page and selection from the same cached snapshot',async()=>{
+ const browser={cookies:new Map(),session:new Map()},cached={...dataset(Array.from({length:45},(_,i)=>row(i+1))),complete:true};
+ const h=pageHarness(cached,undefined,null,browser);await settle();
+ const form=h.content.querySelectorAll('form')[0],keyword=form.querySelectorAll('input').find(el=>el.name==='keyword');keyword.value='导管';form.listeners.input[0]();
+ const size=h.content.querySelectorAll('select').find(el=>!el.name);size.value='20';size.onchange();
+ const next=h.content.querySelectorAll('button').find(el=>el.textContent==='下一页');next.onclick();
+ vm.runInContext('MaterialSelection.selectPage()',h.context);
+ const reopened=pageHarness(cached,undefined,null,browser);await settle();
+ assert.equal(reopened.state().draft.keyword,'导管');assert.equal(reopened.state().draft.page_size,'20');assert.equal(reopened.state().page,2);
+ assert.equal(reopened.state().selected.size,20);assert.equal(reopened.requests.filter(url=>url.includes('/snapshot')).length,0);
+});
+test('workspace restores tab order and active tab, including closed tabs',async()=>{
+ const cookies=new Map();
+ function workspace(){
+  const elements=new Map(),document={getElementById(id){if(!elements.has(id))elements.set(id,new Element('div'));return elements.get(id);},createElement:tag=>new Element(tag),addEventListener(){},get cookie(){return [...cookies].map(([key,value])=>key+'='+value).join('; ');},set cookie(value){const entry=value.split(';')[0],separator=entry.indexOf('=');cookies.set(entry.slice(0,separator),entry.slice(separator+1));}};
+  const context=vm.createContext({document,MaterialData:require('../web/material-cache.js'),sessionStorage:{getItem(){return null;},setItem(){},removeItem(){}},AbortController,setTimeout:()=>0,clearTimeout(){},setInterval(){},fetch:async()=>({ok:true,json:async()=>({username:'alice'})})});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/materials-page.js'),'utf8'),context);
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8'),context);
+  return context;
+ }
+ const first=workspace();await settle();
+ vm.runInContext("openPage(2,'stop');openPage(5,'dept');closePage('overview');",first);
+ const reopened=workspace();await settle();
+ assert.equal(vm.runInContext('JSON.stringify([...openTabs.keys()])',reopened),'["stop","dept"]');
+ assert.equal(vm.runInContext('activeItem',reopened),'dept');
+ vm.runInContext("closePage('dept');closePage('stop');",reopened);
+ const empty=workspace();await settle();assert.equal(vm.runInContext('openTabs.size',empty),0);assert.equal(vm.runInContext('activeItem',empty),null);
+});
+test('column sorting and visibility/order/width persist, export options are mutually exclusive',async()=>{
+ const browser={cookies:new Map(),session:new Map()},cached={...dataset([row(2),row(10),row(1)]),complete:true};
+ const h=pageHarness(cached,undefined,null,browser);await settle();
+ const headers=h.content.querySelectorAll('th').filter(th=>th.className==='data-column');
+ assert.equal(headers[0].draggable,false);
+ assert.equal(headers[1].draggable,true);
+ let prevented=false;
+ const dragEvent={preventDefault(){prevented=true;},dataTransfer:{setData(){}}};
+ headers[0].ondragstart(dragEvent);assert.equal(prevented,true);
+ headers[1].ondragstart(dragEvent);
+ headers[0].classList={remove(){}};
+ headers[0].ondrop(dragEvent);
+ assert.equal(h.state().layout.order[0],0);
+ const sortButton=()=>h.content.querySelectorAll('button').find(button=>button.className==='column-sort');
+ sortButton().onclick();await settle();assert.deepEqual(Array.from(h.state().indexes),[2,0,1]);
+ sortButton().onclick();await settle();assert.deepEqual(Array.from(h.state().indexes),[1,0,2]);
+ await h.content.querySelectorAll('button').find(button=>button.textContent==='字段设置').onclick();
+ const settings=h.content.querySelectorAll('dialog')[0],list=settings.querySelectorAll('div').find(div=>div.className==='layout-list');
+ assert.equal(list.children[0].querySelectorAll('button')[0].disabled,true);
+ assert.equal(list.children[0].querySelectorAll('button')[1].disabled,true);
+ assert.equal(list.children[1].querySelectorAll('button')[0].disabled,true);
+ list.children[1].querySelectorAll('button')[1].onclick();
+ let hiddenField=list.children[2];hiddenField.querySelectorAll('input')[0].checked=false;hiddenField.querySelectorAll('input')[0].onchange();
+ const width=list.children[0].querySelectorAll('input')[1];width.value='250';width.onchange();
+ settings.querySelectorAll('button').find(button=>button.textContent==='确定').onclick();await settle();
+ assert.deepEqual(browser.layout.order.slice(0,3),[0,2,1]);assert.deepEqual(browser.layout.hidden,[1]);assert.equal(browser.layout.widths[0],250);
+ const reopen=pageHarness(cached,undefined,null,browser);await settle();assert.deepEqual(Array.from(reopen.state().indexes),[1,0,2]);assert.equal(reopen.state().layout.widths[0],250);
+ const openExport=()=>{reopen.content.querySelectorAll('button').find(button=>button.textContent==='导出耗材目录').onclick();return reopen.content.querySelectorAll('dialog')[0];};
+ let dialog=openExport(),checks=dialog.querySelectorAll('input');assert.equal(checks[2].checked,true);
+ checks[0].checked=true;checks[0].onchange();checks[1].checked=true;checks[1].onchange();assert.equal(checks[2].checked,false);assert.equal(checks[0].checked,true);
+ checks[2].checked=true;checks[2].onchange();assert.equal(checks[0].checked,false);assert.equal(checks[1].checked,false);
+ checks[0].checked=true;checks[0].onchange();checks[1].checked=true;checks[1].onchange();
+ await dialog.querySelectorAll('button').find(button=>button.textContent==='确定').onclick();
+ assert.deepEqual(reopen.exports[0].body.rows.map(row=>row[0]),['10','2','1']);assert.equal(reopen.exports[0].body.columns.includes(1),false);assert.equal(reopen.exports[0].body.columns[0],0);
+ dialog=openExport();await dialog.querySelectorAll('button').find(button=>button.textContent==='确定').onclick();assert.deepEqual(reopen.exports[1].body.rows.map(row=>row[0]),['2','10','1']);assert.equal(reopen.exports[1].body.columns,undefined);
+});
+
+test('temporary and stopped status use separate code stamps, while export retains both fields',async()=>{
+ const browser={cookies:new Map(),session:new Map(),layout:{order:Array.from({length:26},(_,i)=>i),hidden:[5,6],widths:{},sort:-1,direction:''}};
+ const cached={...dataset([row(1,'是','是','是'),row(2,'是','否','否'),row(3,'是','否','是')]),complete:true};
+ const h=pageHarness(cached,undefined,null,browser);await settle();
+ const rows=h.content.querySelectorAll('tbody')[0].children;
+ assert.equal(rows[0].className,'temporary-row');assert.equal(rows[1].className,'stopped-row');assert.equal(rows[2].className,'temporary-row stopped-row');
+ assert.equal(rows[0].children.length,27);assert.equal(rows[2].children[3].className,'status-stamp-cell stamp-temporary');assert.equal(rows[2].children[4].className,'status-stamp-cell stamp-stopped');
+ assert.equal(rows[2].children[3].children[0].textContent,cached.rows[2][1]);
+ h.context.MaterialSelection.setSelected(2,true);assert.equal(rows[2].className,'temporary-row stopped-row selected-row');h.context.MaterialSelection.clear();assert.equal(rows[2].className,'temporary-row stopped-row');
+ await h.content.querySelectorAll('button').find(button=>button.textContent==='字段设置').onclick();
+ const settings=h.content.querySelectorAll('dialog')[0],list=settings.querySelectorAll('div').find(div=>div.className==='layout-list');
+ for(const i of [5,6]){const check=list.children[i].querySelectorAll('input')[0];assert.equal(check.checked,true);assert.equal(check.disabled,true);assert.equal(list.children[i].querySelectorAll('button')[0].disabled,false);}
+ settings.querySelectorAll('button').find(button=>button.textContent==='确定').onclick();await settle();
+ h.content.querySelectorAll('button').find(button=>button.textContent==='导出耗材目录').onclick();
+ const dialog=h.content.querySelectorAll('dialog')[0],checks=dialog.querySelectorAll('input');checks[1].checked=true;checks[1].onchange();
+ await dialog.querySelectorAll('button').find(button=>button.textContent==='确定').onclick();
+ assert.ok(h.exports[0].body.columns.includes(5));assert.ok(h.exports[0].body.columns.includes(6));assert.equal(h.exports[0].body.rows[2][5],'否');assert.equal(h.exports[0].body.rows[2][6],'是');
+});
+
+test('hover copy button copies the original cell value and disappears on leaving the cell',async()=>{
+ const cached={...dataset([row(1,'是','否','是')]),complete:true};cached.rows[0][1]='HIS-001';cached.rows[0][2]='PLATFORM-002';
+ const h=pageHarness(cached);await settle();
+ const copied=[];h.context.navigator={clipboard:{writeText:async value=>copied.push(value)}};
+ const cells=h.content.querySelectorAll('tbody')[0].children[0].children,his=cells[3],platform=cells[4];
+ his.onmouseenter();let button=his.querySelectorAll('button')[0];assert.equal(button.textContent,'复制');
+ await button.onclick({stopPropagation(){}});assert.deepEqual(copied,['HIS-001']);assert.equal(button.textContent,'已复制');
+ his.onmouseleave();assert.equal(his.querySelectorAll('button').length,0);
+ platform.onmouseenter();button=platform.querySelectorAll('button')[0];assert.equal(button.textContent,'复制');
+ await button.onclick({stopPropagation(){}});assert.deepEqual(copied,['HIS-001','PLATFORM-002']);button.onblur();assert.equal(platform.querySelectorAll('button').length,0);
+});
+
+test('shared table keeps the first data field fixed during restore, drag and settings',async()=>{
+ const h=pageHarness({...dataset([row(1)]),complete:true});await settle();
+ h.context.api=async(url,options)=>options?.method==='PUT'?null:{order:['other','id','last'],widths:{id:200}};
+ const grid=vm.runInContext("new LayoutTable('test',[['id','ID',150,true],['other','Other',100],['last','Last',100]])",h.context);
+ await grid.ready;
+ assert.deepEqual(Array.from(grid.order),['id','other','last']);
+ const headers=grid.root.querySelectorAll('th').filter(th=>th.className==='data-column');
+ assert.equal(headers[0].draggable,false);assert.equal(headers[1].draggable,true);
+ let prevented=false;
+ const event={preventDefault(){prevented=true;},dataTransfer:{setData(){}}};
+ headers[0].ondragstart(event);assert.equal(prevented,true);
+ headers[1].ondragstart(event);headers[0].ondrop(event);
+ assert.deepEqual(Array.from(grid.order),['id','other','last']);
+ grid.showSettings();
+ const dialog=h.content.querySelectorAll('dialog')[0],list=dialog.querySelectorAll('div').find(div=>div.className==='layout-list');
+ assert.equal(list.children[0].querySelectorAll('button')[1].disabled,true);
+ assert.equal(list.children[1].querySelectorAll('button')[0].disabled,true);
+ list.children[1].querySelectorAll('button')[1].onclick();
+ dialog.querySelectorAll('button').find(button=>button.textContent==='确定').onclick();
+ assert.deepEqual(Array.from(grid.order),['id','last','other']);
+});
+
+test('change bills use original type labels for rows and export, and codes for filtering',async()=>{
+ const h=pageHarness({...dataset([row(1)]),complete:true});await settle();
+ const requests=[],page=new Element('section');
+ const codes=[51,'61',91,'110',118,'251',257,'268',273,65,'66',67,999];
+ const names=['高值耗材','医保编码修改','包装数','院内招标时间修改','商品子类','带量采购','18类具体项','分类方式','集采项目名称','27位医保编码修改','20位医保编码修改','特殊高值标记','999'];
+ h.context.api=async(path,opts)=>{
+  if(path==='/api/table-layout/change-bills')return null;
+  assert.equal(path,'/api/change-bills');
+  requests.push(JSON.parse(opts.body).queryObject);
+  return {total:codes.length,data:codes.map((maintainStatus,id)=>({id,status:30,maintainStatus}))};
+ };
+ h.context.renderChangeBills(page);await settle();
+ assert.equal(page.querySelectorAll('span').find(s=>s.className==='error-message').textContent,'');
+ const form=page.querySelectorAll('form')[0],types=form.querySelectorAll('select')[1];
+ const groups=types.querySelectorAll('optgroup');
+ assert.deepEqual(groups.map(g=>[g.label,g.children.length]),[['商品信息',45],['拓展字段',22]]);
+ const options=groups.flatMap(g=>g.children);
+ assert.equal(new Set(options.map(o=>o.value)).size,67);
+ for(const option of options)assert.equal(h.context.changeBillRow({maintainStatus:option.value}).maintainStatus,option.textContent);
+ assert.deepEqual(page.querySelectorAll('tbody')[0].children.map(tr=>tr.children[3].textContent),names);
+ await page.querySelectorAll('button').find(b=>b.textContent==='导出').onclick();
+ const {columns,rows}=h.exports.at(-1).body;
+ assert.deepEqual(rows.map(r=>r[columns.indexOf('产品信息维护')]),names);
+ types.value=options.find(o=>o.textContent==='分类方式').value;
+ form.onsubmit({preventDefault(){}});await settle();
+ assert.deepEqual(requests,[{},{maintainStatus:'268'}]);
+});
+
+test('logistics filters share the pickers and page the entire result locally without checkboxes',async()=>{
+ const h=pageHarness({...dataset([row(1)]),complete:true});await settle();
+ const requests=[];
+ h.context.api=async(path,opts)=>{
+  if(path==='/api/logistics/suppliers')return {suppliers:[{id:'c1',name:'甲公司'},{id:'c2',name:'乙公司'}]};
+  if(path==='/api/dept-import/departments')return {departments:[{id:'d1',name:'一科'},{id:'d2',name:'二科'},{id:'d3',name:'门诊'}]};
+  if(path==='/api/table-layout/logistics')return {sort:'id',direction:1};
+  assert.equal(path,'/api/logistics/query');
+  requests.push(JSON.parse(opts.body));
+  return {rows:Array.from({length:51},(_,i)=>({id:String(51-i),qty:'-2',in_price:'1.25',amount:'-2.50'}))};
+ };
+ const page=new Element('section');page.root=true;h.context.page=page;
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/logistics.js'),'utf8'),h.context);
+ assert.deepEqual(Array.from(vm.runInContext('logisticsDates(new Date(2024,2,31))',h.context)),['2024-02-29','2024-03-31']);
+ vm.runInContext('renderLogistics(page)',h.context);await settle();
+ const form=page.querySelectorAll('form')[0],inputs=form.querySelectorAll('input');
+ const search=inputs.find(v=>v.placeholder?.includes('科室'));
+ search.value='科';search.listeners.input[0]();
+ const all=inputs.find(v=>v.type==='checkbox');all.checked=true;all.onchange();
+ const combo=inputs.find(v=>v.id==='logistics-filter-supplier');
+ combo.focus();combo.value='乙';combo.listeners.input[0]({stopPropagation(){}});
+ form.querySelectorAll('div').find(v=>v.id==='logistics-supplier-options').children[1].onclick();
+ form.querySelectorAll('select')[0].value='2';
+ await form.onsubmit({preventDefault(){}});
+ assert.deepEqual(requests[0].department_ids,['d1','d2']);
+ assert.equal(requests[0].supplier_id,'c2');assert.equal(requests[0].kind,'2');
+ const grid=page.children[1];
+ assert.equal(grid.querySelectorAll('input').length,0);
+ const header=grid.querySelectorAll('th').map(th=>th.children[0]?.textContent);
+ assert.deepEqual(header.slice(-3),['数量','单价','金额']);
+ const rows=()=>grid.querySelectorAll('tbody')[0].children;
+ assert.equal(rows().length,50);assert.equal(rows()[0].children[1].textContent,'51');
+ grid.querySelectorAll('button').find(b=>b.textContent==='下一页').onclick();
+ assert.equal(rows().length,1);assert.equal(rows()[0].children[1].textContent,'1');
+ assert.equal(requests.length,1);
+ form.querySelectorAll('button').find(b=>b.textContent==='重置').onclick();
+ assert.equal(rows().length,0);
+ await form.onsubmit({preventDefault(){}});
+ assert.deepEqual(requests[1].department_ids,[]);assert.equal(requests[1].supplier_id,'');
+});
+
+test('financial month closes after the 10th, including year rollover',()=>{
+ const context=vm.createContext({});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/consumption-summary.js'),'utf8'),context);
+ for(const [date,expected] of [
+  [new Date(2026,0,10),['2025-11-11','2025-12-10']],
+  [new Date(2026,0,11),['2025-12-11','2026-01-10']],
+  [new Date(2024,2,31),['2024-02-11','2024-03-10']]
+ ])assert.deepEqual([...context.previousFinancialMonth(date)],expected);
+ assert.equal(context.consumptionSummaryFilename(new Date(2026,0,2,3,4,5)),'SPD消耗汇总表_20260102_030405.xlsx');
+ assert.equal(context.consumptionSummaryTotals([{qty:1.2,amount:1000.1},{qty:-0.3,amount:-0.03}]),'数量合计 0.90　总金额 1,000.07 元');
+});
+
+test('consumption summary uses only requested filters, remembers lock and exports all rows with ICD after certificate',async()=>{
+ const h=pageHarness();await settle();
+ const page=new Element('section');page.root=true;h.context.page=page;
+ const requests=[],filenames=[],create=h.context.el;
+ h.context.el=(tag,...args)=>{
+  const node=create(tag,...args);
+  if(tag==='a')node.click=()=>filenames.push(node.download);
+  return node;
+ };
+ h.context.api=async(url,options)=>{
+  if(url==='/api/materials/suppliers')return {suppliers:[{id:'s1',name:'供方'}]};
+  if(url==='/api/dept-import/departments')return {departments:[{id:'d1',name:'一科'}]};
+  if(url==='/api/table-layout/consumption-summary')return null;
+  assert.equal(url,'/api/reports/consumption-summary');
+  requests.push(JSON.parse(options.body));
+  return {rows:Array.from({length:51},(_,i)=>({goods_id:String(i+1),price:1.25,qty:2,amount:2.5,icd_code:'001234567890123456789012345'}))};
+ };
+ for(const file of ['logistics.js','consumption-summary.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web',file),'utf8'),h.context);
+ h.context.renderConsumptionSummary(page);await settle();
+ const [form,grid]=page.children;
+ const inputs=form.querySelectorAll('input'),selects=form.querySelectorAll('select');
+ const lock=inputs.find(i=>i.type==='checkbox');lock.checked=true;lock.onchange();
+ assert.ok(form.className.includes('filter-locked'));
+ assert.ok(h.context.document.cookie.includes('spdhelper_summary_filter_locked=1'));
+ assert.deepEqual(selects[0].children.map(o=>o.textContent),['全部','单元包','高值','试剂']);
+ const all=inputs.filter(i=>i.type==='checkbox')[1];all.checked=true;all.onchange();
+ inputs.find(i=>i.id==='summary-filter-supplier').focus();
+ form.querySelectorAll('div').find(v=>v.id==='summary-supplier-options').children[1].onclick();
+ inputs.find(i=>i.name==='goods').value='针';
+ inputs.find(i=>i.name==='manufacturer').value='厂家';
+ [selects[0].value,selects[1].value,selects[2].value]=['16','0','1'];
+ form.querySelectorAll('button').find(b=>b.textContent==='上个完整财务月').onclick();
+ const [start_date,end_date]=h.context.previousFinancialMonth();
+ await form.onsubmit({preventDefault(){}});
+ assert.deepEqual(requests,[{start_date,end_date,department_ids:['d1'],supplier_id:'s1',goods:'针',manufacturer:'厂家',pur_mode:'16',charging:'0',volume:'1'}]);
+ assert.equal(grid.querySelectorAll('input').length,0);
+ await grid.querySelectorAll('button').find(b=>b.textContent==='导出').onclick();
+ const {columns,rows}=h.exports[0].body;
+ assert.deepEqual(columns.slice(14,17),['注册证号','医保编码(27位)','生产厂家']);
+ assert.equal(rows.length,51);
+ assert.equal(rows[50][0],'51');
+ assert.deepEqual(rows[0].slice(6,9),['1.25','2','2.5']);
+ assert.equal(rows[0][15],'001234567890123456789012345');
+ assert.match(filenames[0],/^SPD消耗汇总表_\d{8}_\d{6}\.xlsx$/);
+});
+
+test('logistics summary exports all pages in visible column order and leaves details intact',async()=>{
+ const h=pageHarness();await settle();
+ const base={dept_name:'一科',receiver:'申请人甲',goods_id:'001',goods_name:'纸张',goods_gg:'A4',unit:'包',kind_name:'办公',
+  prov_name:'甲公司',in_price:'1.2000',qty:'0.1',amount:'0.12',in_stock_kind:'领用出库',audit_date:'2026-12-25'};
+ const rows=Array.from({length:50},(_,i)=>({...base,id:String(i+1)}));
+ rows.push({...base,id:'51',in_stock_kind:'退还入库',audit_date:'2026-12-26',in_price:'1.2',qty:'-0.70',amount:'-0.840000'},
+  {...base,id:'52',dept_name:'二科'}, {...base,id:'53',goods_id:'002'},
+  {...base,id:'54',in_price:'1.25',amount:'0.125'}, {...base,id:'55',prov_name:'乙公司'}, {...base,id:'56',receiver:'申请人乙'});
+ h.context.api=async url=>{
+  if(url==='/api/logistics/suppliers')return {suppliers:[]};
+  if(url==='/api/dept-import/departments')return {departments:[]};
+  if(url==='/api/table-layout/logistics')return {order:['amount','in_stock_kind','goods_id','qty','audit_date','dept_name'],hidden:['goods_gg','prov_name']};
+  assert.equal(url,'/api/logistics/query');
+  return {rows};
+ };
+ const filenames=[],create=h.context.el;
+ h.context.el=(tag,...args)=>{
+  const node=create(tag,...args);
+  if(tag==='a')node.click=()=>filenames.push(node.download);
+  return node;
+ };
+ const page=new Element('section');page.root=true;h.context.page=page;
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/logistics.js'),'utf8'),h.context);
+ vm.runInContext('renderLogistics(page)',h.context);await settle();
+ const [form,grid]=page.children;
+ const buttons=grid.children[0].querySelectorAll('button');
+ assert.deepEqual(buttons.map(b=>b.textContent),['字段设置','导出汇总','导出']);
+ const [,summary,detail]=buttons;
+ assert.equal(summary.disabled,true);
+ await form.onsubmit({preventDefault(){}});
+ grid.querySelectorAll('button').find(b=>b.textContent==='下一页').onclick();
+ assert.equal(summary.disabled,false);
+ const pending=summary.onclick();
+ assert.ok(summary.disabled&&detail.disabled);
+ await pending;
+ assert.equal(h.exports[0].url,'/api/table-export');
+ const {columns,rows:totals}=h.exports[0].body;
+ assert.deepEqual(columns,['金额','产品 ID','数量','科室','领用人','产品名称','单位','分类','单价']);
+ assert.equal(totals.length,6);
+ assert.deepEqual(totals[0],['5.16','001','4.3','一科','申请人甲','纸张','包','办公','1.2']);
+ assert.deepEqual(totals.slice(1).map(r=>[r[3],r[1],r[8],r[4]]),[
+  ['二科','001','1.2','申请人甲'],['一科','002','1.2','申请人甲'],['一科','001','1.25','申请人甲'],['一科','001','1.2','申请人甲'],['一科','001','1.2','申请人乙']]);
+ await detail.onclick();
+ assert.deepEqual(filenames,['后勤报表汇总.xlsx','后勤报表.xlsx']);
+ assert.equal(h.exports[1].body.rows.length,56);
+ assert.equal(h.exports[1].body.rows[55][h.exports[1].body.columns.indexOf('领用人')],'申请人乙');
+ assert.deepEqual(h.exports[1].body.columns.slice(0,6),['单号','金额','类型','产品 ID','数量','出入库时间']);
+ assert.deepEqual(h.exports[1].body.rows[50].slice(0,6),['51','-0.840000','退还入库','001','-0.70','2026-12-26']);
+ form.querySelectorAll('button').find(b=>b.textContent==='重置').onclick();
+ assert.ok(summary.disabled&&detail.disabled);
+});
+
+test('logistics catalog filters supplier rows locally and submits the selected link or goods ID',async()=>{
+ const h=pageHarness();await settle();
+ const page=new Element('section');page.root=true;
+ const common={id:'00125',name:'铅笔',spec:'HB',unit:'支',flag:'1',kinds:['child']};
+ const records=[
+  {...common,link_id:'a',supplier_id:'p1',supplier:'甲公司',is_default:'1',price:'1.2000'},
+  {...common,link_id:'b',supplier_id:'p2',supplier:'乙公司',is_default:'0',price:'1.3000'},
+  {...common,id:'003',name:'纸',spec:'A4',flag:'0',kinds:[],link_id:''}
+ ];
+ const writes=[];let reads=0,confirm=false;
+ h.context.window={confirm:()=>confirm};
+ h.context.api=async(url,opts)=>{
+  if(url==='/api/table-layout/logistics-catalog')return null;
+  if(url==='/api/logistics/suppliers')return {suppliers:[{id:'p2',name:'乙公司'}]};
+  assert.equal(url,'/api/logistics/catalog');
+  if(opts?.method==='POST'){
+   const op=JSON.parse(opts.body);writes.push(op);
+   if(op.action==='remove')records.splice(records.findIndex(r=>r.link_id===op.link_id),1);
+   else for(const r of records)if(r.id===op.id)r.flag=op.action==='disable'?'0':'1';
+   return {success:true};
+  }
+  reads++;
+  return {rows:records,kinds:[{id:'root',name:'低值'},{id:'child',parent:'root',name:'文具'}]};
+ };
+ for(const script of ['logistics','logistics-catalog'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/'+script+'.js'),'utf8'),h.context);
+ h.context.renderLogisticsCatalog(page);await settle();
+ const [form,grid]=page.children,rows=()=>grid.querySelectorAll('tbody')[0].children;
+ const button=(el,text)=>el.querySelectorAll('button').find(b=>b.textContent===text);
+ assert.equal(rows().length,3);
+ assert.equal(button(rows()[0],'编辑').disabled,false);
+ assert.ok(button(rows()[2],'移除供应商').disabled);
+ const stamp=rows()[0].children[4].querySelectorAll('span').find(s=>s.className.includes('table-stamp-after'));
+ assert.match(decodeURIComponent(stamp.style.backgroundImage),/mask.*默认.*#25843b/);
+ assert.equal(rows()[1].children[4].querySelectorAll('span').length,0);
+ const [keyword,combo]=form.querySelectorAll('input'),[kind,flag]=form.querySelectorAll('select');
+ for(const q of ['012','铅','hb']){keyword.value=q;keyword.oninput();assert.equal(rows().length,2);}
+ keyword.value='';keyword.oninput();
+ kind.value='root';kind.onchange();assert.equal(rows().length,2);
+ flag.value='0';flag.onchange();assert.equal(rows().length,0);
+ flag.value='1';flag.onchange();
+ combo.focus();form.querySelectorAll('div').find(d=>d.id==='catalog-supplier-options').children[1].onclick();
+ assert.equal(rows().length,1);assert.equal(rows()[0].children[6].textContent,'1.3000');
+ assert.equal(reads,1);
+ button(rows()[0],'移除供应商').onclick();assert.equal(writes.length,0);
+ confirm=true;
+ await button(rows()[0],'移除供应商').onclick();await settle();
+ assert.deepEqual(writes,[{action:'remove',id:'00125',link_id:'b',supplier_id:'p2'}]);
+ assert.equal(rows().length,0);
+ button(form,'重置').onclick();assert.equal(rows().length,2);
+ button(rows()[0],'停用').onclick();await settle();
+ assert.deepEqual(writes[1],{action:'disable',id:'00125'});
+ assert.ok(button(rows()[0],'启用'));
+});
+
+test('catalog dialog edits all quotes as a draft and saves them together',async()=>{
+ const h=pageHarness();await settle();
+ const page=new Element('section');page.root=true;
+ const changes=[],kinds=[{id:'root',name:'低值'},{id:'leaf',name:'文具',parent:'root'}];
+ let refreshed=0;
+ h.context.api=async(url,opts)=>{
+  if(url==='/api/logistics/suppliers')return {suppliers:[{id:'a',name:'甲公司'},{id:'c',name:'丙公司'}]};
+  assert.equal(url,'/api/logistics/catalog/0001');
+  if(opts?.method==='POST'){changes.push(JSON.parse(opts.body));return {success:true};}
+  return {revision:'r1',kind:'leaf',name:'铅笔',spec:'HB',unit:'支',brand:'示例',remark:'旧备注',quotes:[
+   {supplier_id:'a',name:'甲公司',price:'13.0000',is_default:true},
+   {supplier_id:'b',name:'乙公司',price:'14.00',is_default:false}
+  ]};
+ };
+ for(const script of ['logistics','logistics-catalog'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/'+script+'.js'),'utf8'),h.context);
+ const open=async()=>{await h.context.openCatalogEditor(page,'0001',kinds,()=>refreshed++);await settle();};
+ const button=text=>page.querySelectorAll('button').find(b=>b.textContent===text);
+ const input=id=>page.querySelectorAll('input').find(i=>i.id==='catalog-edit-'+id);
+ const table=()=>page.querySelectorAll('tbody')[0];
+ const submit=()=>page.querySelectorAll('form')[0].onsubmit({preventDefault(){}});
+ await open();
+ assert.ok(input('id').readOnly);assert.equal(input('id').value,'0001');
+ assert.equal(page.querySelectorAll('select')[0].value,'leaf');
+ assert.equal(input('brand').value,'示例');
+ button('删除').onclick();button('取消').onclick();
+ assert.equal(changes.length,0);assert.equal(page.children.length,0);
+ await open();assert.equal(table().children.length,2);
+ input('spec').value='2B';page.querySelectorAll('textarea')[0].value='新备注';
+ const price=table().querySelectorAll('input')[1];price.value='10.1234';price.oninput();
+ button('设为默认').onclick();button('删除').onclick();
+ const select=i=>{
+  input('filter-supplier').focus();
+  page.querySelectorAll('div').find(d=>d.id==='catalog-edit-supplier-options').children[i].onclick();
+ };
+ input('price').checkValidity=()=>true;
+ select(1);input('price').value='5.20';button('添加').onclick();
+ assert.equal(table().children.length,2);
+ select(1);input('price').value='1';await submit();assert.equal(changes.length,0);
+ select(0);await submit();
+ assert.equal(refreshed,1);assert.equal(page.children.length,0);
+ assert.deepEqual(changes,[{revision:'r1',kind:'leaf',name:'铅笔',spec:'2B',unit:'支',brand:'示例',remark:'新备注',quotes:[
+  {supplier_id:'b',price:'10.1234',is_default:true},{supplier_id:'c',price:'5.2',is_default:false},{supplier_id:'a',price:'1',is_default:false}
+ ]}]);
+});
+
+test('action column width follows the widest rendered action group',()=>{
+ const context=vm.createContext({el:tag=>new Element(tag)});
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/change-bills.js'),'utf8'),context);
+ let contentWidths=[25,68,121];
+ const table=new Element('table');
+ table.querySelectorAll=()=>contentWidths.map(width=>({getBoundingClientRect:()=>({width})}));
+ context.table=table;context.container={clientWidth:500};
+ const columns=vm.runInContext('new TableColumnWidths(table,container)',context);
+ columns.add(100,true);columns.addActionColumn();columns.fit();
+ assert.equal(columns.actionColumn.style.width,'133px');
+ assert.equal(table.style.width,'500px');
+ contentWidths=[25,68];columns.fit();
+ assert.equal(columns.actionColumn.style.width,'80px');
+ assert.equal(table.style.width,'500px');
+});
+
+test('consumption detail keeps independent department filters, pages on server and exports the query',async()=>{
+ const h=pageHarness();await settle();
+ const page=new Element('section');page.root=true;
+ const calls=[],filenames=[],create=h.context.el;
+ let departmentLoads=0;
+ h.context.el=(tag,...args)=>{
+  const node=create(tag,...args);
+  if(tag==='a')node.click=()=>filenames.push(node.download);
+  return node;
+ };
+ h.context.api=async(url,options)=>{
+  if(url==='/api/materials/suppliers')return {suppliers:[]};
+  if(url==='/api/dept-import/departments'){
+   departmentLoads++;
+   return {departments:[{id:'a',name:'一科'},{id:'b',name:'二科'}]};
+  }
+  if(url==='/api/table-layout/consumption-detail')return null;
+  assert.equal(url,'/api/reports/consumption-detail');
+  calls.push(JSON.parse(options.body));
+  return {query_id:'q',total:501,rows:[{goods_id:'0012',qty:2}]};
+ };
+ for(const file of ['logistics.js','consumption-summary.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/'+file),'utf8'),h.context);
+ h.context.renderConsumptionReport(page,true);await settle();
+ const [form,grid]=page.children;
+ assert.equal(departmentLoads,1);
+ const inputs=form.querySelectorAll('input'),checks=inputs.filter(i=>i.type==='checkbox');
+ for(const i of [0,2,6]){checks[i].checked=true;checks[i].onchange();}
+ assert.ok(h.context.document.cookie.includes('spdhelper_detail_filter_locked=1'));
+ const bill=inputs.find(i=>i.name==='bill');
+ bill.value='A-123';
+ form.querySelectorAll('button').find(b=>b.textContent==='上个完整财务月').onclick();
+ await form.onsubmit({preventDefault(){}});
+ const [start_date,end_date]=h.context.previousFinancialMonth();
+ assert.deepEqual(calls[0],{filters:{start_date,end_date,department_ids:['b'],stock_department_ids:['a'],supplier_id:'',goods:'',manufacturer:'',pur_mode:'',charging:'',volume:'',bill:'A-123'},page:1,page_size:50});
+ assert.equal(grid.querySelectorAll('input').length,0);
+ bill.value='draft';
+ const size=grid.querySelectorAll('select')[0];
+ assert.equal(size.children.at(-1).value,'500');
+ size.value='500';size.onchange();await settle();
+ grid.querySelectorAll('button').find(b=>b.textContent==='下一页').onclick();await settle();
+ assert.deepEqual(calls.slice(1),[{query_id:'q',page:1,page_size:500},{query_id:'q',page:2,page_size:500}]);
+ assert.equal(grid.querySelectorAll('td')[0].textContent,'501');
+ await grid.querySelectorAll('button').find(b=>b.textContent==='导出').onclick();
+ const {url,body}=h.exports[0];
+ assert.equal(url,'/api/reports/consumption-detail/export');
+ assert.deepEqual(Object.keys(body),['query_id','fields']);
+ assert.equal(body.query_id,'q');
+ assert.deepEqual(body.fields,['dept','record_no','patient_name','stock_dept','goods_id','name','spec','used_at',
+  'price','qty','unit','amount','bill','supplier','manufacturer','second_kind','third_kind','mode',
+  'charging','expiry','batch','certificate','icd_code','delivery','volume']);
+ for(const tag of ['th','td']){
+  const cells=grid.querySelectorAll(tag);
+  for(let i=1;i<=4;i++)assert.equal(cells[i].style.left,'var(--pin-'+i+')');
+  assert.equal(cells[5].style.left,undefined);
+ }
+ assert.equal(grid.querySelectorAll('td')[5].textContent,'0012');
+ assert.match(filenames[0],/^SPD消耗明细表_\d{8}_\d{6}\.xlsx$/);
+ form.querySelectorAll('button').find(b=>b.textContent==='重置').onclick();
+ assert.equal(bill.value,'');
+ assert.equal(grid.querySelectorAll('td').length,0);
+});
+
+test('stock reports share filters and export all grouped rows in the requested column order',async()=>{
+ const h=pageHarness();await settle();
+ const calls=[];
+ h.context.api=async(url,options)=>{
+  if(url==='/api/materials/suppliers')return {suppliers:[]};
+  if(url==='/api/dept-import/departments')return {departments:[{id:'a',name:'一科'}]};
+  if(url.startsWith('/api/table-layout/stock-'))return null;
+  calls.push({url,body:JSON.parse(options.body)});
+  return {query_id:'stock-query',total:501,rows:[{bill:'A',goods_id:'0012',qty:'2.00',epc:'E01，E02'}]};
+ };
+ for(const file of ['logistics.js','consumption-summary.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/'+file),'utf8'),h.context);
+ for(const direction of ['in','out']){
+  const page=new Element('section');page.root=true;
+  h.context.renderStockReport(page,direction);await settle();
+  const [form,grid]=page.children;
+  form.querySelectorAll('input').find(i=>i.name==='goods').value='针';
+  await form.onsubmit({preventDefault(){}});
+  const request=calls.at(-1);
+  assert.equal(request.url,'/api/reports/stock/'+direction);
+  assert.equal(request.body.filters.goods,'针');
+  assert.deepEqual(Object.keys(request.body.filters).sort(),['department_ids','end_date','goods','manufacturer','start_date','supplier_id']);
+  assert.equal(grid.querySelectorAll('input').length,0);
+  const titles=grid.querySelectorAll('th').map(th=>th.children[0]?.textContent||th.textContent);
+  const expected=['序号','单号','类型','记账时间',direction==='in'?'入库科室':'出库科室'];
+  if(direction==='out')expected.push('目标科室');
+  expected.push('耗材ID','名称','规格','厂家','供应商','物资类型','数量','唯一码','单价','单位','总金额','制单人','审核人','状态','批号','效期','注册证号','医保编码');
+  assert.deepEqual(titles,expected);
+  grid.querySelectorAll('button').find(b=>b.textContent==='下一页').onclick();await settle();
+  assert.equal(calls.at(-1).body.page,2);
+  assert.equal(grid.querySelectorAll('td')[0].textContent,'51');
+  await grid.querySelectorAll('button').find(b=>b.textContent==='导出').onclick();
+  assert.equal(h.exports.at(-1).url,'/api/reports/stock/'+direction+'/export');
+  assert.deepEqual(h.exports.at(-1).body,{query_id:'stock-query'});
+ }
+});

@@ -1,0 +1,6 @@
+package web
+
+import "embed"
+
+//go:embed index.html app.js change-bills.js pickers.js logistics.js logistics-catalog.js logistics-suppliers.js style.css material-cache.js materials-page.js material-change.js dept-import.js favicon.png epc.js consume.js consumption-summary.js xlsx.full.min.js zxing.min.js zxing_reader.wasm zxing-LICENSE.txt xlsx-LICENSE.txt
+var Files embed.FS

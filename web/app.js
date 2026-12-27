@@ -1,0 +1,201 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const modules = [
+  { name: '工作台', groups: [{ name: '工作空间', items: [['overview', '工作台概览', '登录与菜单框架已就绪，选择上方模块查看已登记的功能。'], ['spd-intranet', 'SPD内网', ''], ['spd-supplier', 'SPD供应商', '']] }] },
+  { name: '物资管理', groups: [
+    { name: '医疗耗材', items: [['goods', '耗材维护', '按耗材资料与业务状态组合筛选，支持导出全部查询结果。'], ['change-bills', '产品变更单管理', '']] },
+    { name: '后勤物资', items: [['logistics-catalog', '后勤物资目录', ''], ['logistics-suppliers', '后勤供应商管理', '']] }
+  ] },
+  { name: '采购管理', groups: [{ name: '采购业务', items: [['stop', '批量停采', '批量提交停采变更'], ['transit', '关闭在途采购单', '采购单、科室申购单查询与关闭', '/spdHERPService/order/purchase/getPurchase/{bill_id} · /spdHERPService/order/purchase/closePurchaseList · /spdHERPService/applyMgr/deptBuySub/listVo/']] }] },
+  { name: '高值管理', groups: [{ name: '追溯与消耗', items: [['epc', 'EPC 追溯', 'EPC 流转追溯查询', 'GET /spdHERPService/stockPile/epcTracability'], ['exception', '高值异常查询', '高值柜异常领用查询与 EPC 追溯'], ['consume', '批量补消耗', '高值耗材补消耗', 'POST /spdHERPService/stockMgr/uniqueConsume/sickerBillingQuery · POST /spdHERPService/stockMgr/uniqueConsume/saveSickerBilling']] }, { name: '价表管理', items: [['price', 'EPC 价表激活', 'EPC 关联产品查询及 HIS 价表操作']] }] },
+  { name: '报表中心', groups: [{ name: '消耗报表', items: [['summary', '消耗查询汇总表', '按科室和产品汇总消耗数量与金额'], ['consumption-detail', '消耗查询明细表', '按计费科室、产品查看消耗明细']] }, { name: '耗材入出库报表', items: [['stock-in', '入库明细表', '按记账时间查询耗材入库'], ['stock-out', '出库明细表', '按记账时间查询耗材出库']] }, { name: '专项报表', items: [['logistics', '后勤报表', '查询中心库后勤物资出入库流水']] }] },
+  { name: '系统工具', groups: [{ name: '基础工具', items: [['dept', '科室信息', '科室列表及科室详情缓存', 'POST /spdHERPService/SysOrgConfig/getSysOrgList · POST /platformService/sys/org/getTheOrg'], ['rfid', 'RFID 与二维码', '瑞华 RFID 打印、唯一码二维码']] }, { name: '接口协同', items: [['spc', 'SPC 接口重推', 'SPC101 / SPC102 及价表启停'], ['his', 'HIS 价表维护', '价表启停、调价及高值标识维护'], ['soap', 'SPD / HRP 接口', 'SOAP 服务调用示例']] }] }
+];
+let activeModule = 0, activeItem = 'overview', currentUser = null, checking = false;
+const openTabs = new Map();
+async function api(path, options = {}) {
+  const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 380000);
+  try { const res = await fetch(path, { credentials: 'same-origin', ...options, signal: controller.signal, headers: { 'Content-Type': 'application/json', ...options.headers } }); let data; try { data = await res.json(); } catch { data = { message: '服务器响应异常，请稍后重试' }; } if (!res.ok) throw Object.assign(new Error(data.message || '请求失败'), { status: res.status }); return data; }
+  catch (e) { if (e.status) throw e; throw new Error('连接服务失败，请检查网络后重试'); } finally { clearTimeout(timeout); }
+}
+function show(id) { for (const name of ['loading', 'connection', 'login', 'shell']) $(name).hidden = name !== id; }
+function showCurrentUser(user) { $("app-version").textContent = user.app_version || ""; if (user.spd_storage_key) sessionStorage.setItem("spdhelper-spd-storage-key", user.spd_storage_key); $('current-user').textContent = (user.display_name || user.username) + (user.origin_org_name ? `（${user.origin_org_name}）` : ''); }
+function showLogin(message = '') { const storageKey = currentUser?.spd_storage_key || sessionStorage.getItem("spdhelper-spd-storage-key"); if (storageKey) localStorage.removeItem(storageKey); sessionStorage.removeItem("spdhelper-spd-storage-key"); currentUser = null; resetMaterials(); openTabs.clear(); $('page-content').replaceChildren(); activeModule = 0; activeItem = 'overview'; $('password').value = ''; $('login-error').textContent = message; $('login-error').hidden = !message; show('login'); $('username').focus(); }
+async function restore(initial = true) {
+  if (checking) return; checking = true;
+  try { const user = await api('/api/auth/me'); currentUser = user; showCurrentUser(user); $('session-warning').hidden = true; show('shell'); if (initial) restoreTabs(); }
+  catch (e) { if (e.status === 401) showLogin(); else if (currentUser) { $('session-warning').textContent = e.message; $('session-warning').hidden = false; } else { $('connection-message').textContent = e.message; show('connection'); } }
+  finally { checking = false; }
+}
+$('login-form').addEventListener('submit', async e => {
+  e.preventDefault(); const button = $('login-button'); button.disabled = true; button.setAttribute('aria-busy', 'true'); button.textContent = '正在登录…'; $('login-error').hidden = true;
+  try { currentUser = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ username: $('username').value, password: $('password').value }) }); $('password').value = ''; showCurrentUser(currentUser); $('session-warning').hidden = true; show('shell'); restoreTabs(); }
+  catch (e) { $('login-error').textContent = e.message; $('login-error').hidden = false; $('password').value = ''; $('password').focus(); }
+  finally { button.disabled = false; button.setAttribute('aria-busy', 'false'); button.textContent = '登录'; }
+});
+async function logout() { try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); showLogin(); } catch (e) { if (currentUser) { $('session-warning').textContent = e.message; $('session-warning').hidden = false; } else { $('connection-message').textContent = e.message; } } }
+$('logout').addEventListener('click', logout); $('return-login').addEventListener('click', logout); $('retry').addEventListener('click', () => { show('loading'); restore(); });
+function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
+function openPage(moduleIndex, itemId = modules[moduleIndex].groups[0].items[0][0]) {
+  activeModule = moduleIndex;
+  activeItem = itemId;
+  render();
+}
+function closePage(itemId) {
+  const tabs = [...openTabs.values()];
+  const index = tabs.findIndex(tab => tab.item[0] === itemId);
+  if (index === -1) return;
+  tabs[index].panel.remove();
+  openTabs.delete(itemId);
+  if (activeItem === itemId) {
+    const next = tabs[index + 1] || tabs[index - 1];
+    activeItem = next ? next.item[0] : null;
+    if (next) activeModule = next.moduleIndex;
+  }
+  render();
+}
+function renderTabs() {
+  const bar = $('tabbar');
+  bar.replaceChildren();
+  for (const { item, moduleIndex, panel } of openTabs.values()) {
+    const active = item[0] === activeItem;
+    const tab = el('div', 'page-tab' + (active ? ' active' : ''));
+    const label = el('button', 'tab-label', item[1]);
+    label.type = 'button';
+    label.setAttribute('aria-controls', panel.id);
+    if (active) label.setAttribute('aria-current', 'page');
+    label.onclick = () => openPage(moduleIndex, item[0]);
+    const close = el('button', 'tab-close', '×');
+    close.type = 'button';
+    close.title = '关闭 ' + item[1];
+    close.setAttribute('aria-label', close.title);
+    close.onclick = () => closePage(item[0]);
+    tab.append(label, close);
+    bar.append(tab);
+    panel.hidden = !active;
+    if (active) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+}
+function render() {
+  const mod = modules[activeModule]; $('top-nav').replaceChildren();
+  modules.forEach((m, i) => { const b = el('button', i === activeModule ? 'active' : '', m.name); b.type = 'button'; if (i === activeModule) b.setAttribute('aria-current', 'page'); b.onclick = () => openPage(i); $('top-nav').append(b); });
+  $('section-title').textContent = mod.name; $('side-nav').replaceChildren();
+  let selected = null;
+  mod.groups.forEach(group => { const details = el('details'); details.open = true; details.append(el('summary', '', group.name)); group.items.forEach(item => { if (item[0] === activeItem) selected = item; const b = el('button', item[0] === activeItem ? 'active' : '', item[1]); b.type = 'button'; if (item[0] === activeItem) b.setAttribute('aria-current', 'page'); b.onclick = () => openPage(activeModule, item[0]); details.append(b); }); $('side-nav').append(details); });
+  $('breadcrumb').textContent = selected ? mod.name + ' / ' + selected[1] : mod.name;
+  if (selected) ensureTab(activeModule, selected);
+  renderTabs();
+  writePreference('tabs', { items: [...openTabs.keys()], activeItem, activeModule });
+}
+function ensureTab(moduleIndex, item) {
+  if (openTabs.has(item[0])) return;
+  const panel = el('section', 'tab-page');
+  panel.id = 'page-' + item[0];
+  panel.hidden = item[0] !== activeItem;
+  panel.setAttribute('aria-label', item[1]);
+  openTabs.set(item[0], { item, moduleIndex, panel });
+  $('page-content').append(panel);
+  renderPage(panel, item);
+}
+function restoreTabs() {
+  const saved = readPreference('tabs');
+  if (!saved || !Array.isArray(saved.items)) { render(); return; }
+  const available = new Map();
+  modules.forEach((module, moduleIndex) => module.groups.forEach(group => group.items.forEach(item => available.set(item[0], { item, moduleIndex }))));
+  const tabs = [...new Set(saved.items)].filter(id => available.has(id));
+  activeItem = tabs.includes(saved.activeItem) ? saved.activeItem : tabs[0] ?? null;
+  activeModule = activeItem ? available.get(activeItem).moduleIndex : (modules[saved.activeModule] ? saved.activeModule : 0);
+  for (const id of tabs) { const { item, moduleIndex } = available.get(id); ensureTab(moduleIndex, item); }
+  render();
+}
+function renderPage(content, selected) {
+  if (selected[0] === 'spd-intranet' || selected[0] === 'spd-supplier') {
+    const frame = el('iframe', 'spd-intranet-frame');
+    frame.title = selected[1];
+    frame.src = '/' + selected[0];
+    content.append(frame);
+  } else if (selected[0] === 'logistics') renderLogistics(content);
+  else if (selected[0] === 'summary') renderConsumptionSummary(content);
+  else if (selected[0] === 'consumption-detail') renderConsumptionReport(content,true);
+  else if (selected[0] === 'stock-in' || selected[0] === 'stock-out') renderStockReport(content,selected[0] === 'stock-in' ? 'in' : 'out');
+  else if (selected[0] === 'logistics-catalog') renderLogisticsCatalog(content);
+  else if (selected[0] === 'logistics-suppliers') renderLogisticsSuppliers(content);
+  else if (selected[0] === 'consume') renderConsume(content); else if (selected[0] === 'exception') renderCabinetExceptions(content); else if (selected[0] === 'epc') renderEPC(content); else if (selected[0] === 'change-bills') renderChangeBills(content); else if (selected[0] === 'goods' || selected[0] === 'export') renderMaterials(content); else if (selected[0] === 'overview') renderOverview(content); else {
+    const panel = el('div', 'panel'), empty = el('div', 'empty'); empty.append(el('div', 'empty-icon', '▤'), el('h2', '', '功能待开发'), el('p', '', selected[2] + '。相关脚本已归档，后续在此接入。')); panel.append(empty);
+    if (selected[3]) panel.append(el('div', 'endpoint', selected[3])); content.append(panel);
+  }
+}
+function renderOverview(content) {
+  const welcome = el('div', 'welcome'); welcome.append(el('h2', '', '欢迎使用 SPD 辅助工作平台'), el('p', '', '当前账号已通过 SPD 鉴权。耗材数据库检索与 XLSX 导出已接入，其余扩展功能可从上方菜单查看。')); content.append(welcome);
+  const cards = el('div', 'cards');[['物资管理', '耗材查询、基础资料与批量维护', 1, '▦'], ['高值管理', 'EPC 追溯、异常核查与补消耗', 3, '◇'], ['报表中心', '消耗汇总与明细、专项报表', 4, '▤']].forEach(([title, desc, index, icon]) => { const card = el('button', 'feature-card'); card.type = 'button'; card.append(el('span', 'feature-icon', icon), el('h3', '', title), el('p', '', desc)); card.onclick = () => openPage(index); cards.append(card); }); content.append(cards);
+  const panel = el('div', 'panel'), heading = el('div', 'panel-heading'); heading.append(el('h2', '', '已登记的扩展模块'), el('span', 'muted', '来源：SPDWEB 逆向附件')); panel.append(heading);
+  modules.slice(1).forEach(m => { const row = el('div', 'registry-row'); row.append(el('span', '', m.name), el('span', '', m.groups.flatMap(g => g.items.map(i => i[1])).join(' / ')), el('span', 'pending', m.name === '物资管理' ? '检索已接入' : m.name === '报表中心' ? '消耗、入出库、后勤报表已接入' : '待接入')); panel.append(row); }); content.append(panel);
+}
+
+$('check-update').addEventListener('click', async () => {
+  const dialog = el('dialog', 'material-dialog update-dialog');
+  const header = el('div', 'material-dialog-header');
+  const body = el('div', 'update-body');
+  const footer = el('div', 'material-dialog-footer');
+  const status = el('p', 'muted', '正在检查 GitHub Release…');
+  status.setAttribute('role', 'status');
+  const notes = el('pre', 'update-notes');
+  notes.hidden = true;
+  const close = el('button', 'secondary', '关闭');
+  const install = el('button', '', '更新并重启');
+  install.hidden = true;
+  let busy = false;
+  header.append(el('h2', '', '软件更新'));
+  body.append(status, notes);
+  footer.append(close, install);
+  dialog.append(header, body, footer);
+  document.body.append(dialog);
+  close.onclick = () => dialog.close();
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.addEventListener('cancel', e => { if (busy) e.preventDefault(); });
+  dialog.showModal();
+  try {
+    const info = await api('/api/update/check');
+    status.textContent = '当前版本 ' + info.current + (info.latest ? ' · 最新版本 ' + info.latest : '') + (info.message ? '\n' + info.message : '');
+    if (info.available && info.notes) {
+      notes.textContent = info.notes;
+      notes.hidden = false;
+    }
+    install.hidden = !info.installable;
+    install.onclick = async () => {
+      if (!confirm('更新将重启 SPD Helper 服务，请确认所有业务操作已完成。是否继续？')) return;
+      busy = true;
+      close.disabled = install.disabled = true;
+      install.setAttribute('aria-busy', 'true');
+      status.textContent = '正在下载安装包并校验，请勿关闭页面…';
+      try {
+        await api('/api/update/install', { method: 'POST', body: JSON.stringify({ version: info.latest }) });
+        status.textContent = '正在重启服务，请稍候…';
+        const deadline = Date.now() + 90000;
+        while (Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          try {
+            const result = await fetch('/api/version', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
+            if (result.ok && (await result.json()).current === info.latest) {
+              location.reload();
+              return;
+            }
+          } catch {}
+        }
+        status.textContent = '未检测到新版本启动，请重新检查更新或查看服务端更新日志。';
+      } catch (e) {
+        status.textContent = e.message;
+      } finally {
+        busy = false;
+        close.disabled = install.disabled = false;
+        install.removeAttribute('aria-busy');
+      }
+    };
+  } catch (e) {
+    status.textContent = e.message;
+  }
+});
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') restore(!currentUser); });
+setInterval(() => { if (currentUser && document.visibilityState === 'visible') restore(false); }, 5 * 60 * 1000);
+restore();
