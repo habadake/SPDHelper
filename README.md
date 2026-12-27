@@ -31,13 +31,14 @@ Go 1.24 或更高版本；前端资源编译进可执行文件。可执行文件
 "github_repository_url": "https://github.com/owner/repo"
 ```
 
-发布正式 GitHub Release 时，标签应与代码中的版本一致，例如 `v1.1.0`。Windows x64 发布文件采用以下名称：
+GitHub Actions 在推送 `main` 分支时自动读取源码版本，执行测试并编译发布正式 Release，也可在 Actions 页面手动运行 `Build and publish Release`。标签与代码中的版本一致，例如 `v1.1.0`。已发布的版本会跳过，发布新版本前按开发约定修改 `internal/version/version.go`。
 
-```powershell
-go build -o bin/spdhelper-windows-amd64.exe ./cmd/spdhelper
-```
+Release 包含两个可执行文件：
 
-将该文件上传到 Release 的 Assets。其他平台使用 `spdhelper-<GOOS>-<GOARCH>`，Windows 文件附加 `.exe`。更新器通过 GitHub Releases API 检查正式版本和平台文件，使用 GitHub 提供的 SHA256 摘要校验下载。公开仓库无需令牌。配置留空时，仅显示当前版本；调试运行可检查版本，正式编译程序支持更新安装。
+- Windows x64：`spdhelper-windows-amd64.exe`
+- Linux x64：`spdhelper-linux-amd64`
+
+Linux 首次运行前使用 `chmod +x spdhelper-linux-amd64` 赋予执行权限。更新器通过 GitHub Releases API 检查正式版本和平台文件，使用 GitHub 提供的 SHA256 摘要校验下载。公开仓库无需令牌。配置留空时，仅显示当前版本；调试运行可检查版本，正式编译程序支持更新安装。
 
 登录后点击“检查更新”，确认“更新并重启”后，服务下载、校验、退出并由独立更新进程替换程序，沿用原启动参数及工作目录。新程序确认监听成功且版本匹配后，浏览器自动刷新。启动失败时尝试恢复旧程序并重启。可执行文件目录内的 `.spdhelper-update-*` 子目录保存旧程序和 update.log，对更新失败进行排查时可查看。运行服务的账号需要对程序目录具有写权限。
 

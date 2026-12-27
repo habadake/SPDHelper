@@ -1,0 +1,86 @@
+name: Build and publish Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: spdhelper-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Read version and check Release
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -nE 's/^const Current = "([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p' internal/version/version.go)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo 'Invalid version in internal/version/version.go' >&2
+            exit 1
+          fi
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx false; then
+            echo "Release $tag already published."
+            echo 'publish=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null &&
+             [[ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$GITHUB_SHA" ]]; then
+            echo "Tag $tag already points to a different commit." >&2
+            exit 1
+          fi
+          echo 'publish=true' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v6
+        if: steps.version.outputs.publish == 'true'
+        with:
+          go-version-file: go.mod
+
+      - name: Run Go tests
+        if: steps.version.outputs.publish == 'true'
+        run: go test ./...
+
+      - name: Build Windows and Linux x64
+        if: steps.version.outputs.publish == 'true'
+        env:
+          CGO_ENABLED: '0'
+          GOARCH: amd64
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          mkdir -p dist
+          GOOS=windows go build -trimpath -o dist/spdhelper-windows-amd64.exe ./cmd/spdhelper
+          GOOS=linux go build -trimpath -o dist/spdhelper-linux-amd64 ./cmd/spdhelper
+          test "$(dist/spdhelper-linux-amd64 -version)" = "V${TAG#v}"
+
+      - name: Publish Release
+        if: steps.version.outputs.publish == 'true'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if [[ "$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null || true)" == 'true' ]]; then
+            if [[ "$(gh release view "$TAG" --json targetCommitish --jq '.targetCommitish')" != "$GITHUB_SHA" ]]; then
+              echo "Draft Release $TAG targets a different commit." >&2
+              exit 1
+            fi
+            gh release upload "$TAG" dist/spdhelper-windows-amd64.exe dist/spdhelper-linux-amd64 --clobber
+            gh release edit "$TAG" --draft=false
+          else
+            gh release create "$TAG" \
+              dist/spdhelper-windows-amd64.exe dist/spdhelper-linux-amd64 \
+              --target "$GITHUB_SHA" --title "SPDHelper $TAG" --generate-notes
+          fi
