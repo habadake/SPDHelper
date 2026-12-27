@@ -21,6 +21,7 @@
   <script src="/zxing.min.js" defer></script>
   <script src="/epc.js" defer></script>
   <script src="/consume.js" defer></script>
+  <script src="/config-form.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 
@@ -45,7 +46,8 @@
         <div>国药 SPD <span class="brand-sub">辅助工作平台</span></div>
       </div>
       <nav id="top-nav" aria-label="主菜单"></nav>
-      <div class="account"><span class="avatar" aria-hidden="true">🐄🐎</span><span id="current-user"></span><button
+      <div class="account"><button id="edit-config" type="button" aria-haspopup="dialog" aria-label="编辑配置文件"
+          title="编辑配置文件">🐄🐎</button><span id="current-user"></span><button
           id="logout" type="button">退出</button></div>
     </header>
     <div class="workspace">

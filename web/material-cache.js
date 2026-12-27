@@ -82,10 +82,18 @@
   }
   async function storage(account, value, write) {
     const db = await database();
-    try { return await new Promise((resolve, reject) => { const tx = db.transaction('snapshots', write ? 'readwrite' : 'readonly'), store = tx.objectStore('snapshots'); let result = null; const request = write ? store.put(value, account) : store.get(account); request.onsuccess = () => { result = request.result; }; tx.oncomplete = () => resolve(result); tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error || new Error('本地缓存操作未完成')); }); } finally { db.close(); }
+    try { return await new Promise((resolve, reject) => {
+      const tx = db.transaction('snapshots', write ? 'readwrite' : 'readonly'), store = tx.objectStore('snapshots');
+      let result = null;
+      const request = !write ? store.get(account) : value === null ? store.delete(account) : store.put(value, account);
+      request.onsuccess = () => { result = request.result; };
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error('本地缓存操作未完成'));
+    }); } finally { db.close(); }
   }
   function normalizeCodes(data) { for (const row of data.rows) { row[1] = row[1].toUpperCase(); row[24] = row[24].toUpperCase(); } return data; }
-  const api = { normalizeCodes, defaults, indexes, predicate, valid, merge, hasFilters, defaultLayout, normalizeLayout, sortedIndexes, visibleColumns, statusColumn, tableColumns, load: account => storage(account, null, false), save: (account, value) => storage(account, value, true) };
+  const api = { normalizeCodes, defaults, indexes, predicate, valid, merge, hasFilters, defaultLayout, normalizeLayout, sortedIndexes, visibleColumns, statusColumn, tableColumns, load: account => storage(account, null, false), save: (account, value) => storage(account, value, true), invalidate: account => storage(account, null, true) };
   root.MaterialData = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

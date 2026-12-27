@@ -56,16 +56,20 @@ type Config struct {
 }
 
 func Load(path string) (Config, error) {
-	var c Config
 	b, e := os.ReadFile(path)
 	if e != nil {
-		return c, e
+		return Config{}, e
 	}
-	if e = json.Unmarshal(b, &c); e != nil {
+	return Parse(path, b)
+}
+
+func Parse(path string, b []byte) (Config, error) {
+	var c Config
+	if e := json.Unmarshal(b, &c); e != nil {
 		return c, e
 	}
 	c.GitHubRepositoryURL = strings.TrimSpace(c.GitHubRepositoryURL)
-	if _, e = update.RepositoryURL(c.GitHubRepositoryURL); e != nil {
+	if _, e := update.RepositoryURL(c.GitHubRepositoryURL); e != nil {
 		return c, e
 	}
 	c.SupplierAccount.Username = strings.TrimSpace(c.SupplierAccount.Username)

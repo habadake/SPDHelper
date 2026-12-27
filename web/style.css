@@ -195,17 +195,21 @@ input:focus {
   font-size: 13px
 }
 
-.avatar {
-  display: grid;
-  place-items: center;
-  font-size: 16px
-}
-
 .account button {
   background: transparent;
   padding: 5px 0 5px 12px;
   border-left: 1px solid #ffffff40;
   font-size: 12px
+}
+
+.account #edit-config {
+  padding: 4px 7px;
+  border: 1px solid #ffffff40;
+  font-size: 16px;
+}
+
+.account #edit-config:hover {
+  background: #ffffff26;
 }
 
 .workspace {
@@ -488,10 +492,6 @@ main {
 
   .brand {
     font-size: 16px
-  }
-
-  .avatar {
-    display: none
   }
 
   .account {
@@ -1712,6 +1712,113 @@ select:focus {
 
 .material-dialog::backdrop {
   background: #142c4d66;
+}
+
+.config-dialog {
+  width: min(880px, calc(100vw - 24px));
+}
+
+.config-editor {
+  padding: 16px 20px;
+}
+
+.config-editor textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: min(48vh, 480px);
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: 14px/1.5 Consolas, monospace;
+  resize: vertical;
+}
+
+.config-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.config-group + .config-group {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.config-raw {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.config-group h3 {
+  margin: 0 0 12px;
+  color: #243a54;
+  font-size: 16px;
+}
+
+.config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 18px;
+}
+
+.config-field {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.config-field label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.config-field input:not([type="checkbox"]),
+.config-field select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+}
+
+.config-checkbox {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-content: start;
+  align-items: center;
+  gap: 5px 8px;
+}
+
+.config-checkbox input {
+  grid-area: 1 / 1;
+  margin: 0;
+}
+
+.config-checkbox small {
+  grid-column: 1 / -1;
+}
+
+.config-raw summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.config-dialog .material-dialog-footer [role="status"] {
+  margin-right: auto;
+}
+
+.config-dialog .material-dialog-footer button {
+  flex-shrink: 0;
+}
+
+@media (max-width: 580px) {
+  .config-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .material-change-menu, .material-change-submenu {

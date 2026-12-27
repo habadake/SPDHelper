@@ -43,9 +43,17 @@ type Manager struct {
 	mu         sync.Mutex
 	jobs       map[string]*entry
 	journalDir string
+	running    int
 }
 
 func New(source Source) *Manager { return &Manager{Source: source, jobs: map[string]*entry{}} }
+
+func (m *Manager) Busy() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.running > 0
+}
+
 func (m *Manager) Get(owner, id string) (Job, bool) {
 	owner = ownerHash(owner)
 	m.mu.Lock()
@@ -102,7 +110,13 @@ func (m *Manager) Start(owner string, request Request, api API, check func(conte
 		return Job{}, fmt.Errorf("无法保存导入任务记录，未执行导入")
 	}
 	m.jobs[job.ID] = item
-	go m.run(item, request, api, check)
+	m.running++
+	go func() {
+		m.run(item, request, api, check)
+		m.mu.Lock()
+		m.running--
+		m.mu.Unlock()
+	}()
 	return job, nil
 }
 func (m *Manager) run(item *entry, request Request, api API, check func(context.Context) error) {

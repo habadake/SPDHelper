@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -27,6 +28,7 @@ const cookieName = "spdhelper_session"
 var publicPaths = [...]string{
 	"/",
 	"/app.js",
+	"/config-form.js",
 	"/change-bills.js",
 	"/pickers.js", "/logistics.js", "/logistics-catalog.js", "/logistics-suppliers.js",
 	"/epc.js", "/consume.js", "/consumption-summary.js",
@@ -44,6 +46,8 @@ var publicPaths = [...]string{
 }
 
 type Server struct {
+	handler             http.Handler
+	configMu            sync.RWMutex
 	Updater             *update.Manager
 	Config              config.Config
 	SPD                 *spd.Client
@@ -68,6 +72,17 @@ func New(c config.Config, store *session.Store, repository ...materials.Reposito
 }
 
 func NewWithUpdater(c config.Config, store *session.Store, updater *update.Manager, repository ...materials.Repository) http.Handler {
+	return newHandler(c, store, updater, "", nil, repository...)
+}
+
+// Rebind opens the new listener before saving and returns its bound address.
+type Rebind func(address string, save func() error) (string, error)
+
+func NewWithConfigFile(c config.Config, store *session.Store, updater *update.Manager, path string, rebind Rebind, repository ...materials.Repository) *Server {
+	return newHandler(c, store, updater, path, rebind, repository...)
+}
+
+func newHandler(c config.Config, store *session.Store, updater *update.Manager, configPath string, rebind Rebind, repository ...materials.Repository) *Server {
 	s := &Server{Updater: updater, Config: c, SPD: &spd.Client{Config: c, Password: store.Password}, Store: store, loginSlots: make(chan struct{}, 4), exportSlots: make(chan struct{}, 1)}
 	if len(repository) > 0 {
 		s.Materials = repository[0]
@@ -82,15 +97,22 @@ func NewWithUpdater(c config.Config, store *session.Store, updater *update.Manag
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/spd-intranet", s.intranet)
-	s.supplier = &supplierProxy{store: store, account: c.SupplierAccount, client: &http.Client{
-		Timeout:       90 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
-	mux.HandleFunc("GET /spd-supplier", s.supplier.entry)
-	mux.HandleFunc("GET /spdhdi/static/", s.supplier.asset)
+	s.supplier = newSupplierProxy(store, c.SupplierAccount)
+	mux.HandleFunc("GET /spd-supplier", func(w http.ResponseWriter, r *http.Request) { s.supplier.entry(w, r) })
+	mux.HandleFunc("GET /spdhdi/static/", func(w http.ResponseWriter, r *http.Request) { s.supplier.asset(w, r) })
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/auth/me", s.me)
+	editor := configEditor{path: configPath, requireSession: func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == http.MethodPut {
+			s.configMu.RLock()
+			defer s.configMu.RUnlock()
+		}
+		return s.requireSession(w, r)
+	}, save: func(ctx context.Context, c config.Config, persist func() error) (reloadResult, error) {
+		return s.reloadConfig(ctx, c, persist, rebind)
+	}}
+	mux.HandleFunc("GET /api/settings/config", editor.serve)
 	mux.HandleFunc("POST /api/reports/consumption-summary", s.consumptionSummary)
 	mux.HandleFunc("POST /api/reports/consumption-detail", s.consumptionDetail)
 	mux.HandleFunc("POST /api/reports/consumption-detail/export", s.exportConsumptionDetail)
@@ -154,7 +176,16 @@ func NewWithUpdater(c config.Config, store *session.Store, updater *update.Manag
 		}
 		files.ServeHTTP(w, r)
 	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.configMu.RLock()
+		timeout := time.Duration(s.Config.SPD.TimeoutSeconds*3+s.Config.Database.ExportTimeoutSeconds+30) * time.Second
+		isConfigSave := r.Method == http.MethodPut && r.URL.Path == "/api/settings/config"
+		if isConfigSave {
+			s.configMu.RUnlock()
+		} else {
+			defer s.configMu.RUnlock()
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout))
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "same-origin")
@@ -178,8 +209,38 @@ func NewWithUpdater(c config.Config, store *session.Store, updater *update.Manag
 				}
 			}
 		}
+		if isConfigSave {
+			editor.serve(w, r)
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
+	return s
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handler.ServeHTTP(w, r)
+}
+
+func (s *Server) PruneSessions() {
+	s.configMu.RLock()
+	defer s.configMu.RUnlock()
+	s.Store.Prune()
+}
+
+func (s *Server) Close() {
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	if service, ok := s.Materials.(*materials.Service); ok {
+		_ = service.DB.Close()
+	}
+}
+
+func newSupplierProxy(store *session.Store, account config.SupplierAccount) *supplierProxy {
+	return &supplierProxy{store: store, account: account, client: &http.Client{
+		Timeout:       90 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 func respond(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

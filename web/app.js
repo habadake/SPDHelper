@@ -18,7 +18,10 @@ async function api(path, options = {}) {
   try { const res = await fetch(path, { credentials: 'same-origin', ...options, signal: controller.signal, headers: { 'Content-Type': 'application/json', ...options.headers } }); let data; try { data = await res.json(); } catch { data = { message: '服务器响应异常，请稍后重试' }; } if (!res.ok) throw Object.assign(new Error(data.message || '请求失败'), { status: res.status }); return data; }
   catch (e) { if (e.status) throw e; throw new Error('连接服务失败，请检查网络后重试'); } finally { clearTimeout(timeout); }
 }
-function show(id) { for (const name of ['loading', 'connection', 'login', 'shell']) $(name).hidden = name !== id; }
+function show(id) {
+  if (id !== 'shell') $('config-dialog')?.close();
+  for (const name of ['loading', 'connection', 'login', 'shell']) $(name).hidden = name !== id;
+}
 function showCurrentUser(user) { $("app-version").textContent = user.app_version || ""; if (user.spd_storage_key) sessionStorage.setItem("spdhelper-spd-storage-key", user.spd_storage_key); $('current-user').textContent = (user.display_name || user.username) + (user.origin_org_name ? `（${user.origin_org_name}）` : ''); }
 function showLogin(message = '') { const storageKey = currentUser?.spd_storage_key || sessionStorage.getItem("spdhelper-spd-storage-key"); if (storageKey) localStorage.removeItem(storageKey); sessionStorage.removeItem("spdhelper-spd-storage-key"); currentUser = null; resetMaterials(); openTabs.clear(); $('page-content').replaceChildren(); activeModule = 0; activeItem = 'overview'; $('password').value = ''; $('login-error').textContent = message; $('login-error').hidden = !message; show('login'); $('username').focus(); }
 async function restore(initial = true) {
@@ -131,6 +134,127 @@ function renderOverview(content) {
   const panel = el('div', 'panel'), heading = el('div', 'panel-heading'); heading.append(el('h2', '', '已登记的扩展模块'), el('span', 'muted', '来源：SPDWEB 逆向附件')); panel.append(heading);
   modules.slice(1).forEach(m => { const row = el('div', 'registry-row'); row.append(el('span', '', m.name), el('span', '', m.groups.flatMap(g => g.items.map(i => i[1])).join(' / ')), el('span', 'pending', m.name === '物资管理' ? '检索已接入' : m.name === '报表中心' ? '消耗、入出库、后勤报表已接入' : '待接入')); panel.append(row); }); content.append(panel);
 }
+
+$('edit-config').addEventListener('click', async () => {
+  const dialog = el('dialog', 'material-dialog config-dialog');
+  dialog.id = 'config-dialog';
+  dialog.setAttribute('aria-labelledby', 'config-title');
+  const header = el('div', 'material-dialog-header');
+  const title = el('h2', '', '编辑配置文件');
+  title.id = 'config-title';
+  header.append(title);
+  const body = el('div', 'config-editor');
+  const status = el('div', 'muted', '正在读取配置文件…');
+  status.setAttribute('role', 'status');
+  const editor = el('textarea');
+  editor.setAttribute('aria-label', '配置文件 JSON');
+  editor.setAttribute('autocomplete', 'off');
+  editor.setAttribute('autocapitalize', 'off');
+  editor.spellcheck = false;
+  editor.wrap = 'off';
+  const raw = el('details', 'config-raw');
+  raw.append(el('summary', '', '编辑原始 JSON'), editor);
+  raw.hidden = true;
+  const footer = el('div', 'material-dialog-footer');
+  const close = el('button', 'secondary', '关闭');
+  const save = el('button', '', '保存');
+  save.disabled = true;
+  footer.append(status, close, save);
+  dialog.append(header, body, footer);
+  document.body.append(dialog);
+
+  let revision, savedText, lineEnding, saving = false, stale = false;
+  const updateSave = () => { save.disabled = saving || stale || !revision || editor.value === savedText; };
+  const configForm = createConfigForm(editor, () => {
+    status.textContent = '保存后立即生效。';
+    updateSave();
+  });
+  configForm.form.hidden = true;
+  body.append(raw, configForm.form);
+  const syncForm = () => {
+    try {
+      configForm.sync();
+      configForm.form.disabled = saving;
+      status.textContent = '保存后立即生效。';
+    } catch {
+      configForm.form.disabled = true;
+      status.textContent = '请先修正原始 JSON，表单才能继续编辑。';
+    }
+  };
+  editor.addEventListener('input', () => {
+    syncForm();
+    updateSave();
+  });
+  close.onclick = () => dialog.close();
+  dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
+  dialog.addEventListener('close', () => {
+    editor.value = '';
+    savedText = '';
+    dialog.remove();
+  });
+  save.onclick = async () => {
+    try {
+      configDocument(editor.value);
+    } catch {
+      status.textContent = '请先修正原始 JSON。';
+      raw.open = true;
+      editor.focus();
+      return;
+    }
+    if (!configForm.valid()) return;
+    saving = true;
+    updateSave();
+    close.disabled = editor.readOnly = configForm.form.disabled = true;
+    save.setAttribute('aria-busy', 'true');
+    status.textContent = '正在保存配置…';
+    try {
+      const result = await api('/api/settings/config', {
+        method: 'PUT',
+        headers: { 'If-Match': revision },
+        body: editor.value.replaceAll('\n', lineEnding)
+      });
+      revision = result.revision;
+      savedText = editor.value;
+      status.textContent = '配置已保存并生效。';
+      if (result.refresh_data && currentUser?.username) {
+        try {
+          await MaterialData.invalidate(currentUser.username);
+        } catch {
+          status.textContent = '配置已生效。耗材缓存清理失败，请在耗材维护中全量刷新。';
+          if (!result.listen_address) return;
+        }
+      }
+      if (result.listen_address) {
+        const target = new URL('http://' + result.listen_address);
+        if (target.hostname === '[::]' || target.hostname === '0.0.0.0') target.hostname = location.hostname;
+        location.assign(target.href);
+      } else if (result.refresh_data || result.refresh_page) {
+        location.reload();
+      }
+    } catch (error) {
+      stale = error.status === 409;
+      status.textContent = error.message;
+    } finally {
+      saving = false;
+      close.disabled = editor.readOnly = configForm.form.disabled = false;
+      save.removeAttribute('aria-busy');
+      updateSave();
+    }
+  };
+  dialog.showModal();
+  try {
+    const result = await api('/api/settings/config');
+    if (!dialog.open) return;
+    revision = result.revision;
+    lineEnding = result.content.includes('\r\n') ? '\r\n' : '\n';
+    editor.value = result.content;
+    savedText = editor.value;
+    configForm.form.hidden = raw.hidden = false;
+    syncForm();
+  } catch (error) {
+    status.textContent = error.message;
+  }
+});
 
 $('check-update').addEventListener('click', async () => {
   const dialog = el('dialog', 'material-dialog update-dialog');
