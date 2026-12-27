@@ -1,18 +1,23 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const modules = [
-  { name: '工作台', groups: [{ name: '工作空间', items: [['overview', '工作台概览', '登录与菜单框架已就绪，选择上方模块查看已登记的功能。'], ['spd-intranet', 'SPD内网', ''], ['spd-supplier', 'SPD供应商', '']] }] },
+  { name: '工作台', groups: [{ name: '工作空间', items: [['overview', '工作台概览', '查看工作台和收藏夹'], ['spd-intranet', 'SPD内网', '打开 SPD 内网工作平台'], ['spd-supplier', 'SPD供应商', '打开 SPD 供应商平台']] }] },
   { name: '物资管理', groups: [
-    { name: '医疗耗材', items: [['goods', '耗材维护', '按耗材资料与业务状态组合筛选，支持导出全部查询结果。'], ['change-bills', '产品变更单管理', '']] },
-    { name: '后勤物资', items: [['logistics-catalog', '后勤物资目录', ''], ['logistics-suppliers', '后勤供应商管理', '']] }
+    { name: '医疗耗材', items: [['goods', '耗材维护', '按耗材资料与业务状态组合筛选，支持导出全部查询结果。'], ['change-bills', '产品变更单管理', '查询和处理产品变更单']] },
+    { name: '后勤物资', items: [['logistics-catalog', '后勤物资目录', '查询与维护后勤物资资料'], ['logistics-suppliers', '后勤供应商管理', '查询与维护后勤供应商资料']] }
   ] },
-  { name: '采购管理', groups: [{ name: '采购业务', items: [['purchase-orders', '采购单管理', ''], ['stop', '批量停采', '批量提交停采变更'], ['transit', '关闭在途采购单', '采购单、科室申购单查询与关闭', '/spdHERPService/order/purchase/getPurchase/{bill_id} · /spdHERPService/order/purchase/closePurchaseList · /spdHERPService/applyMgr/deptBuySub/listVo/']] }] },
+  { name: '采购管理', groups: [{ name: '采购业务', items: [['purchase-orders', '采购单管理', '查询采购单及明细'], ['stop', '批量停采', '批量提交停采变更'], ['transit', '关闭在途采购单', '采购单、科室申购单查询与关闭', '/spdHERPService/order/purchase/getPurchase/{bill_id} · /spdHERPService/order/purchase/closePurchaseList · /spdHERPService/applyMgr/deptBuySub/listVo/']] }] },
   { name: '高值管理', groups: [{ name: '追溯与消耗', items: [['epc', 'EPC 追溯', 'EPC 流转追溯查询', 'GET /spdHERPService/stockPile/epcTracability'], ['exception', '高值异常查询', '高值柜异常领用查询与 EPC 追溯'], ['consume', '批量补消耗', '高值耗材补消耗', 'POST /spdHERPService/stockMgr/uniqueConsume/sickerBillingQuery · POST /spdHERPService/stockMgr/uniqueConsume/saveSickerBilling']] }, { name: '价表管理', items: [['price', 'EPC 价表激活', 'EPC 关联产品查询及 HIS 价表操作']] }] },
-  { name: '报表中心', groups: [{ name: '消耗报表', items: [['summary', '消耗查询汇总表', '按科室和产品汇总消耗数量与金额'], ['consumption-detail', '消耗查询明细表', '按计费科室、产品查看消耗明细']] }, { name: '耗材入出库报表', items: [['stock-in', '入库明细表', '按记账时间查询耗材入库'], ['stock-out', '出库明细表', '按记账时间查询耗材出库']] }, { name: '专项报表', items: [['logistics', '后勤报表', '查询中心库后勤物资出入库流水']] }] },
-  { name: '系统工具', groups: [{ name: '基础工具', items: [['dept', '科室信息', '科室列表及科室详情缓存', 'POST /spdHERPService/SysOrgConfig/getSysOrgList · POST /platformService/sys/org/getTheOrg'], ['rfid', 'RFID 与二维码', '瑞华 RFID 打印、唯一码二维码']] }, { name: '接口协同', items: [['spc', 'SPC 接口重推', 'SPC101 / SPC102 及价表启停'], ['his', 'HIS 价表维护', '价表启停、调价及高值标识维护'], ['soap', 'SPD / HRP 接口', '']] }] }
+  { name: '报表中心', groups: [{ name: '消耗报表', items: [['summary', '消耗查询汇总表', '按科室和产品汇总消耗数量与金额'], ['consumption-detail', '消耗查询明细表', '按计费科室、产品查看消耗明细']] }, { name: '耗材入出库报表', items: [['stock-in', '入库明细表', '按记账时间查询耗材入库'], ['stock-out', '出库明细表', '按记账时间查询耗材出库']] }, { name: '专项报表', items: [['logistics', '后勤报表', '查询中心库后勤物资出入库流水'], ['stock-classification', '物资入库分类汇总三', '按结算月份和供应商汇总物资分类金额']] }] },
+  { name: '系统工具', groups: [{ name: '基础工具', items: [['dept', '科室信息', '科室列表及科室详情缓存', 'POST /spdHERPService/SysOrgConfig/getSysOrgList · POST /platformService/sys/org/getTheOrg'], ['rfid', 'RFID 与二维码', '瑞华 RFID 打印、唯一码二维码']] }, { name: '接口协同', items: [['spc', 'SPC 接口重推', 'SPC101 / SPC102 及价表启停'], ['his', 'HIS 价表维护', '价表启停、调价及高值标识维护'], ['soap', 'SPD / HRP 接口', '查询与调用 SPD 和 HRP 接口']] }] }
 ];
-let activeModule = 0, activeItem = 'overview', currentUser = null, checking = false;
+const overviewId = 'overview';
+let activeModule = 0, activeItem = overviewId, currentUser = null, checking = false;
 const openTabs = new Map();
+const pageDirectory = new Map(modules.flatMap((module, moduleIndex) => module.groups.flatMap(group =>
+  group.items.map(item => [item[0], { item, moduleIndex, path: module.name + ' / ' + group.name }])
+)));
+let favorites = null;
 async function api(path, options = {}) {
   const { timeoutMs = 380000, ...request } = options;
   const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -23,8 +28,14 @@ function show(id) {
   if (id !== 'shell') $('config-dialog')?.close();
   for (const name of ['loading', 'connection', 'login', 'shell']) $(name).hidden = name !== id;
 }
-function showCurrentUser(user) { $("app-version").textContent = user.app_version || ""; if (user.spd_storage_key) sessionStorage.setItem("spdhelper-spd-storage-key", user.spd_storage_key); $('current-user').textContent = (user.display_name || user.username) + (user.origin_org_name ? `（${user.origin_org_name}）` : ''); }
-function showLogin(message = '') { const storageKey = currentUser?.spd_storage_key || sessionStorage.getItem("spdhelper-spd-storage-key"); if (storageKey) localStorage.removeItem(storageKey); sessionStorage.removeItem("spdhelper-spd-storage-key"); currentUser = null; resetMaterials(); openTabs.clear(); $('page-content').replaceChildren(); activeModule = 0; activeItem = 'overview'; $('password').value = ''; $('login-error').textContent = message; $('login-error').hidden = !message; show('login'); $('username').focus(); }
+function showCurrentUser(user) {
+  const version = user.app_version || '';
+  $('app-version').textContent = version && user.app_release_date ? `${version} (${user.app_release_date})` : version;
+  $('check-update').hidden = $('edit-config').hidden = user.can_manage_application !== true;
+  if (user.spd_storage_key) sessionStorage.setItem('spdhelper-spd-storage-key', user.spd_storage_key);
+  $('current-user').textContent = (user.display_name || user.username) + (user.origin_org_name ? `（${user.origin_org_name}）` : '');
+}
+function showLogin(message = '') { const storageKey = currentUser?.spd_storage_key || sessionStorage.getItem("spdhelper-spd-storage-key"); if (storageKey) localStorage.removeItem(storageKey); sessionStorage.removeItem("spdhelper-spd-storage-key"); currentUser = null; favorites = null; resetMaterials(); openTabs.clear(); $('page-content').replaceChildren(); activeModule = 0; activeItem = overviewId; $('password').value = ''; $('login-error').textContent = message; $('login-error').hidden = !message; show('login'); $('username').focus(); }
 async function restore(initial = true) {
   if (checking) return; checking = true;
   try { const user = await api('/api/auth/me'); currentUser = user; showCurrentUser(user); $('session-warning').hidden = true; show('shell'); if (initial) restoreTabs(); }
@@ -46,6 +57,7 @@ function openPage(moduleIndex, itemId = modules[moduleIndex].groups[0].items[0][
   render();
 }
 function closePage(itemId) {
+  if (itemId === overviewId) return;
   const tabs = [...openTabs.values()];
   const index = tabs.findIndex(tab => tab.item[0] === itemId);
   if (index === -1) return;
@@ -61,24 +73,95 @@ function closePage(itemId) {
 function renderTabs() {
   const bar = $('tabbar');
   bar.replaceChildren();
-  for (const { item, moduleIndex, panel } of openTabs.values()) {
+  let draggedTab = null;
+  let dropMarker = null;
+  let activeTab = null;
+  function clearDropMarker() {
+    dropMarker?.classList.remove('tab-drop-before', 'tab-drop-after');
+    dropMarker = null;
+  }
+  function findDropPosition(clientX) {
+    const tabs = [...bar.children].slice(1).filter(tab => tab !== draggedTab);
+    const before = tabs.find(tab => {
+      const rect = tab.getBoundingClientRect();
+      return clientX < rect.left + rect.width / 2;
+    });
+    return { before: before || null, marker: before || tabs.at(-1) };
+  }
+  bar.ondragover = e => {
+    if (!draggedTab) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    clearDropMarker();
+    const { before, marker } = findDropPosition(e.clientX);
+    dropMarker = marker;
+    dropMarker?.classList.add(before ? 'tab-drop-before' : 'tab-drop-after');
+  };
+  bar.ondragleave = e => {
+    if (!bar.contains(e.relatedTarget)) clearDropMarker();
+  };
+  bar.ondrop = e => {
+    if (!draggedTab) return;
+    e.preventDefault();
+    const { before } = findDropPosition(e.clientX);
+    const movedTab = draggedTab;
+    draggedTab = null;
+    movedTab.classList.remove('tab-dragging');
+    clearDropMarker();
+    if (movedTab.nextElementSibling === before) return;
+    bar.insertBefore(movedTab, before);
+    const tabs = [...bar.children].map(tab => {
+      const id = tab.getAttribute('data-item-id');
+      return [id, openTabs.get(id)];
+    });
+    openTabs.clear();
+    for (const [id, tab] of tabs) openTabs.set(id, tab);
+    saveTabs();
+  };
+  for (const page of openTabs.values()) {
+    const { item, moduleIndex, panel } = page;
     const active = item[0] === activeItem;
     const tab = el('div', 'page-tab' + (active ? ' active' : ''));
+    tab.setAttribute('data-item-id', item[0]);
     const label = el('button', 'tab-label', item[1]);
     label.type = 'button';
     label.setAttribute('aria-controls', panel.id);
     if (active) label.setAttribute('aria-current', 'page');
     label.onclick = () => openPage(moduleIndex, item[0]);
+    tab.append(label);
+    bar.append(tab);
+    panel.hidden = !active;
+    if (active) activeTab = tab;
+    if (item[0] === overviewId) continue;
+
+    label.draggable = true;
+    label.ondragstart = e => {
+      draggedTab = tab;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', item[0]);
+      const rect = tab.getBoundingClientRect();
+      e.dataTransfer.setDragImage(tab, e.clientX - rect.left, e.clientY - rect.top);
+      tab.classList.add('tab-dragging');
+    };
+    label.ondragend = () => {
+      draggedTab = null;
+      tab.classList.remove('tab-dragging');
+      clearDropMarker();
+    };
+    const star = el('button', 'tab-favorite');
+    star.type = 'button';
+    star.setAttribute('aria-label', '收藏 ' + item[1]);
+    updateFavoriteButton(star, item);
+    star.onclick = () => setFavorite(item[0], !favorites?.ids.has(item[0]));
+    page.favoriteButton = star;
     const close = el('button', 'tab-close', '×');
     close.type = 'button';
     close.title = '关闭 ' + item[1];
     close.setAttribute('aria-label', close.title);
     close.onclick = () => closePage(item[0]);
-    tab.append(label, close);
-    bar.append(tab);
-    panel.hidden = !active;
-    if (active) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    tab.append(star, close);
   }
+  activeTab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 function render() {
   const mod = modules[activeModule]; $('top-nav').replaceChildren();
@@ -89,6 +172,9 @@ function render() {
   $('breadcrumb').textContent = selected ? mod.name + ' / ' + selected[1] : mod.name;
   if (selected) ensureTab(activeModule, selected);
   renderTabs();
+  saveTabs();
+}
+function saveTabs() {
   writePreference('tabs', { items: [...openTabs.keys()], activeItem, activeModule });
 }
 function ensureTab(moduleIndex, item) {
@@ -102,15 +188,163 @@ function ensureTab(moduleIndex, item) {
   renderPage(panel, item);
 }
 function restoreTabs() {
+  favorites = { ids: new Set(), pending: new Set(), ready: false, loading: false, sorting: false, error: '' };
+  loadFavorites();
   const saved = readPreference('tabs');
-  if (!saved || !Array.isArray(saved.items)) { render(); return; }
-  const available = new Map();
-  modules.forEach((module, moduleIndex) => module.groups.forEach(group => group.items.forEach(item => available.set(item[0], { item, moduleIndex }))));
-  const tabs = [...new Set(saved.items)].filter(id => available.has(id));
-  activeItem = tabs.includes(saved.activeItem) ? saved.activeItem : tabs[0] ?? null;
-  activeModule = activeItem ? available.get(activeItem).moduleIndex : (modules[saved.activeModule] ? saved.activeModule : 0);
-  for (const id of tabs) { const { item, moduleIndex } = available.get(id); ensureTab(moduleIndex, item); }
+  const storedIds = Array.isArray(saved?.items) ? saved.items : [];
+  const tabs = [...new Set([overviewId, ...storedIds])].filter(id => pageDirectory.has(id));
+  activeItem = tabs.includes(saved?.activeItem) ? saved.activeItem : overviewId;
+  activeModule = pageDirectory.get(activeItem).moduleIndex;
+  for (const id of tabs) { const { item, moduleIndex } = pageDirectory.get(id); ensureTab(moduleIndex, item); }
   render();
+}
+async function loadFavorites() {
+  const state = favorites;
+  if (!state || state.loading) return;
+  state.loading = true;
+  state.error = '';
+  refreshFavorites();
+  try {
+    const ids = await api('/api/favorites');
+    if (state !== favorites) return;
+    state.ids = new Set(ids.filter(id => id !== overviewId && pageDirectory.has(id)));
+    state.ready = true;
+  } catch (error) {
+    if (state !== favorites) return;
+    if (error.status === 401) { showLogin(error.message); return; }
+    state.error = error.message;
+    showFavoriteError(error.message);
+  } finally {
+    state.loading = false;
+    if (state === favorites) refreshFavorites();
+  }
+}
+async function setFavorite(id, saved) {
+  const state = favorites;
+  if (id === overviewId || !state?.ready || state.sorting || state.pending.has(id)) return;
+  state.pending.add(id);
+  refreshFavorites();
+  try {
+    await api('/api/favorites/' + encodeURIComponent(id), { method: saved ? 'PUT' : 'DELETE' });
+    if (state !== favorites) return;
+    if (saved) state.ids.add(id);
+    else state.ids.delete(id);
+  } catch (error) {
+    if (state !== favorites) return;
+    if (error.status === 401) showLogin(error.message);
+    else showFavoriteError(error.message);
+  } finally {
+    state.pending.delete(id);
+    if (state === favorites) refreshFavorites();
+  }
+}
+async function moveFavorite(id, target, after) {
+  const state = favorites;
+  if (!state?.ready || state.sorting || state.pending.size || !state.ids.has(id) || !state.ids.has(target) || id === target) return;
+  const previous = state.ids;
+  const previousOrder = [...previous];
+  const order = previousOrder.filter(item => item !== id);
+  order.splice(order.indexOf(target) + Number(after), 0, id);
+  if (order.every((item, index) => item === previousOrder[index])) return;
+  state.ids = new Set(order);
+  state.sorting = true;
+  refreshFavorites();
+  try {
+    await api('/api/favorites', { method: 'PUT', body: JSON.stringify(order) });
+  } catch (error) {
+    if (state !== favorites) return;
+    state.ids = previous;
+    if (error.status === 401) showLogin(error.message);
+    else showFavoriteError(error.message);
+  } finally {
+    state.sorting = false;
+    if (state === favorites) refreshFavorites();
+  }
+}
+function showFavoriteError(message) {
+  const warning = $('session-warning');
+  warning.textContent = message;
+  warning.hidden = false;
+}
+function updateFavoriteButton(button, item) {
+  const saved = favorites?.ids.has(item[0]) ?? false;
+  button.textContent = saved ? '★' : '☆';
+  button.title = (saved ? '取消收藏 ' : '收藏 ') + item[1];
+  button.setAttribute('aria-pressed', String(saved));
+  button.disabled = !favorites?.ready || favorites.sorting || favorites.pending.has(item[0]);
+}
+function refreshFavorites() {
+  for (const { item, favoriteButton } of openTabs.values()) {
+    if (favoriteButton) updateFavoriteButton(favoriteButton, item);
+  }
+  const list = $('favorite-list');
+  if (list) renderFavorites(list);
+}
+function renderFavorites(list) {
+  list.replaceChildren();
+  if (favorites?.error) {
+    const retry = el('button', 'secondary', '重试');
+    retry.type = 'button';
+    retry.onclick = loadFavorites;
+    list.append(el('p', 'error-message', favorites.error), retry);
+    return;
+  }
+  if (!favorites?.ready || favorites.ids.size === 0) {
+    list.append(el('p', 'muted', favorites?.ready ? '点击标签页上的 ☆ 收藏功能。' : '正在读取收藏夹…'));
+    return;
+  }
+  let draggedId = null;
+  const canDrag = favorites.ids.size > 1 && !favorites.sorting && !favorites.pending.size;
+  for (const id of favorites.ids) {
+    const { item, path, moduleIndex } = pageDirectory.get(id);
+    const card = el('div', 'favorite-card');
+    const open = el('button', 'favorite-open');
+    open.type = 'button';
+    open.append(el('strong', 'favorite-title', item[1]), el('span', 'favorite-path', path), el('span', 'favorite-description', item[2]));
+    open.onclick = () => openPage(moduleIndex, id);
+    if (canDrag) {
+      open.draggable = true;
+      open.ondragstart = e => {
+        draggedId = id;
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', id);
+        const rect = card.getBoundingClientRect();
+        e.dataTransfer.setDragImage(card, e.clientX - rect.left, e.clientY - rect.top);
+        card.classList.add('favorite-dragging');
+      };
+      open.ondragend = () => {
+        draggedId = null;
+        card.classList.remove('favorite-dragging');
+        for (const child of list.children) child.removeAttribute('data-drop-side');
+      };
+      const dropAfter = e => {
+        const rect = card.getBoundingClientRect();
+        return e.clientX >= rect.left + rect.width / 2;
+      };
+      card.ondragover = e => {
+        if (!draggedId || draggedId === id) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        card.setAttribute('data-drop-side', dropAfter(e) ? 'after' : 'before');
+      };
+      card.ondragleave = e => {
+        if (!card.contains(e.relatedTarget)) card.removeAttribute('data-drop-side');
+      };
+      card.ondrop = e => {
+        if (!draggedId || draggedId === id) return;
+        e.preventDefault();
+        card.removeAttribute('data-drop-side');
+        moveFavorite(draggedId, id, dropAfter(e));
+      };
+    }
+    const remove = el('button', 'favorite-remove');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', '取消收藏 ' + item[1]);
+    updateFavoriteButton(remove, item);
+    remove.onclick = () => setFavorite(id, false);
+    card.append(open, remove);
+    list.append(card);
+  }
 }
 function renderPage(content, selected) {
   if (selected[0] === 'spd-intranet' || selected[0] === 'spd-supplier') {
@@ -120,6 +354,7 @@ function renderPage(content, selected) {
     content.append(frame);
   } else if (selected[0] === 'soap') renderSOAP(content);
   else if (selected[0] === 'logistics') renderLogistics(content);
+  else if (selected[0] === 'stock-classification') renderStockClassification(content);
   else if (selected[0] === 'summary') renderConsumptionSummary(content);
   else if (selected[0] === 'consumption-detail') renderConsumptionReport(content,true);
   else if (selected[0] === 'stock-in' || selected[0] === 'stock-out') renderStockReport(content,selected[0] === 'stock-in' ? 'in' : 'out');
@@ -133,10 +368,14 @@ function renderPage(content, selected) {
 }
 function renderOverview(content) {
   const welcome = el('div', 'welcome'); welcome.append(el('h2', '', '欢迎使用 SPD 辅助工作平台'), el('p', '', '当前账号已通过 SPD 鉴权。耗材数据库检索与 XLSX 导出已接入，其余扩展功能可从上方菜单查看。')); content.append(welcome);
-  const cards = el('div', 'cards');[['物资管理', '耗材查询、基础资料与批量维护', 1, '▦'], ['高值管理', 'EPC 追溯、异常核查与补消耗', 3, '◇'], ['报表中心', '消耗汇总与明细、专项报表', 4, '▤']].forEach(([title, desc, index, icon]) => { const card = el('button', 'feature-card'); card.type = 'button'; card.append(el('span', 'feature-icon', icon), el('h3', '', title), el('p', '', desc)); card.onclick = () => openPage(index); cards.append(card); }); content.append(cards);
-  const panel = el('div', 'panel'), heading = el('div', 'panel-heading'); heading.append(el('h2', '', '已登记的扩展模块'), el('span', 'muted', '来源：SPDWEB 逆向附件')); panel.append(heading);
-  const moduleStatus = {物资管理: '检索已接入', 采购管理: '采购单管理已接入', 报表中心: '消耗、入出库、后勤报表已接入'};
-  modules.slice(1).forEach(m => { const row = el('div', 'registry-row'); row.append(el('span', '', m.name), el('span', '', m.groups.flatMap(g => g.items.map(i => i[1])).join(' / ')), el('span', 'pending', moduleStatus[m.name] || '待接入')); panel.append(row); }); content.append(panel);
+  const cards = el('div', 'cards');[['物资管理', '耗材查询、基础资料与批量维护', 1, '▦'], ['高值管理', 'EPC 追溯、异常核查与补消耗', 3, '◇'], ['报表中心', '各类数据报表调取', 4, '▤']].forEach(([title, desc, index, icon]) => { const card = el('button', 'feature-card'); card.type = 'button'; card.append(el('span', 'feature-icon', icon), el('h3', '', title), el('p', '', desc)); card.onclick = () => openPage(index); cards.append(card); }); content.append(cards);
+  const panel = el('div', 'panel'), heading = el('div', 'panel-heading');
+  heading.append(el('h2', '', '收藏夹'));
+  const list = el('div', 'favorite-grid');
+  list.id = 'favorite-list';
+  renderFavorites(list);
+  panel.append(heading, list);
+  content.append(panel);
 }
 
 $('edit-config').addEventListener('click', async () => {

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -255,6 +256,37 @@ func (c *Client) doJSONOnce(ctx context.Context, s *Session, method, path string
 		s.Cookies = h.Jar.(*persistentJar).saved
 	}
 	return obj, e
+}
+
+// HasRole looks up the signed-in account's current SPD role assignments.
+func (c *Client) HasRole(ctx context.Context, s *Session, roleID string) bool {
+	var login struct {
+		Data struct {
+			UserID string `json:"userId"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(s.LoginResult, &login) != nil || login.Data.UserID == "" {
+		return false
+	}
+	path := "/spdHERPService/applyMgr/purchaseAudit/getUserRoleId?userId=" + url.QueryEscape(login.Data.UserID)
+	result, err := c.doJSONOnce(ctx, s, http.MethodGet, path, nil)
+	if err != nil || (string(result["code"]) != "0" && string(result["code"]) != `"0"`) {
+		return false
+	}
+	var roles []string
+	if json.Unmarshal(result["data"], &roles) == nil {
+		return slices.Contains(roles, roleID)
+	}
+	var ids string
+	if json.Unmarshal(result["data"], &ids) != nil {
+		return false
+	}
+	for _, id := range strings.Split(ids, ",") {
+		if strings.TrimSpace(id) == roleID {
+			return true
+		}
+	}
+	return false
 }
 
 // BrowserProfile mirrors the original SPA's persisted user object.

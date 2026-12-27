@@ -16,6 +16,7 @@
   <script src="/purchase-orders.js" defer></script>
   <script src="/logistics.js" defer></script>
   <script src="/consumption-summary.js" defer></script>
+  <script src="/stock-classification.js" defer></script>
   <script src="/logistics-catalog.js" defer></script>
   <script src="/logistics-suppliers.js" defer></script>
   <script src="/xlsx.full.min.js" defer></script>
@@ -48,7 +49,7 @@
         <div>国药 SPD <span class="brand-sub">辅助工作平台</span></div>
       </div>
       <nav id="top-nav" aria-label="主菜单"></nav>
-      <div class="account"><button id="edit-config" type="button" aria-haspopup="dialog" aria-label="编辑配置文件"
+      <div class="account"><button id="edit-config" type="button" hidden aria-haspopup="dialog" aria-label="编辑配置文件"
           title="编辑配置文件">🐄🐎</button><span id="current-user"></span><button
           id="logout" type="button">退出</button></div>
     </header>
@@ -60,11 +61,11 @@
           <span class="online-dot"></span>国药 SPD 辅助工作平台<br />
           by lyl2016 & ChatGPT Codex<br />
           Copyright © 2027
-          <a href="https://github.com/habadake" target="_blank" rel="noopener noreferrer">Habadake</a>.<br />
+          <a href="https://github.com/habadake/SPDHelper" target="_blank" rel="noopener noreferrer">Habadake</a>.<br />
           All Rights Reserved.
           <div class="version-row">
             <span id="app-version"></span>
-            <button id="check-update" type="button" class="version-check">检查更新</button>
+            <button id="check-update" type="button" class="version-check" hidden>检查更新</button>
           </div>
         </div>
       </aside>

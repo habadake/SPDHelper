@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,7 +78,19 @@ func TestConfigEditor(t *testing.T) {
 }
 
 func TestConfigSaveReloadsRunningServer(t *testing.T) {
+	var roleRevoked atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/spdHERPService/applyMgr/purchaseAudit/getUserRoleId" {
+			if r.Method != http.MethodGet || r.URL.Query().Get("userId") != "operator-id" || r.Header.Get("X-US") != "test-token" {
+				t.Error("role lookup did not use the signed-in SPD account")
+			}
+			if roleRevoked.Load() {
+				_, _ = fmt.Fprint(w, `{"code":0,"data":"role-0003580,role-000123"}`)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"code":0,"data":["role-000358"]}`)
+			return
+		}
 		if r.URL.Path == "/updated-validation" && r.Method != http.MethodGet {
 			t.Errorf("updated validation used %s", r.Method)
 		}
@@ -110,7 +123,7 @@ func TestConfigSaveReloadsRunningServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := store.Create(&spd.Session{Username: "operator", Tag: "test-token", ExpiresAt: time.Now().Add(time.Hour)})
+	id, err := store.Create(&spd.Session{Username: "operator", Tag: "test-token", LoginResult: json.RawMessage(`{"data":{"userId":"operator-id"}}`), ExpiresAt: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,4 +185,29 @@ func TestConfigSaveReloadsRunningServer(t *testing.T) {
 	if user.Code != 200 {
 		t.Fatalf("session no longer works: %d %s", user.Code, user.Body)
 	}
+	if !bytes.Contains(user.Body.Bytes(), []byte(`"can_manage_application":true`)) {
+		t.Fatalf("information officer controls are unavailable: %s", user.Body)
+	}
+
+	roleRevoked.Store(true)
+	user = httptest.NewRecorder()
+	server.ServeHTTP(user, me)
+	if user.Code != 200 || !bytes.Contains(user.Body.Bytes(), []byte(`"can_manage_application":false`)) {
+		t.Fatalf("revoked role still shows management controls: %d %s", user.Code, user.Body)
+	}
+	for _, endpoint := range []struct{ method, path string }{
+		{"GET", "/api/settings/config"},
+		{"GET", "/api/update/check"},
+		{"POST", "/api/update/install"},
+	} {
+		req := httptest.NewRequest(endpoint.method, "http://localhost:8080"+endpoint.path, nil)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: id})
+		w := httptest.NewRecorder()
+		server.ServeHTTP(w, req)
+		if w.Code != 403 {
+			t.Errorf("%s %s with revoked role: got %d, want 403", endpoint.method, endpoint.path, w.Code)
+		}
+	}
+	put(next, configRevision(disk), 403)
 }

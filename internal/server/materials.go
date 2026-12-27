@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"nimaime/spdhelper/internal/materials"
-	"nimaime/spdhelper/internal/spd"
 	"nimaime/spdhelper/internal/xlsx"
 )
 
@@ -108,34 +107,6 @@ func (s *Server) materialExportLocal(w http.ResponseWriter, r *http.Request) {
 	s.sendMaterialWorkbook(w, materials.Result{Columns: columns, Rows: input.Rows})
 }
 
-// Business APIs verify both the local session and its current upstream validity.
-func (s *Server) requireSession(w http.ResponseWriter, r *http.Request) bool {
-	cookie, e := r.Cookie(cookieName)
-	if e != nil {
-		s.clearCookie(w)
-		respond(w, 401, map[string]string{"message": "请先登录"})
-		return false
-	}
-	v, e := s.Store.Get(cookie.Value)
-	if e != nil {
-		s.clearCookie(w)
-		respond(w, 401, map[string]string{"message": "登录已过期，请重新登录"})
-		return false
-	}
-	if e = s.SPD.Validate(r.Context(), v); e != nil {
-		if errors.Is(e, spd.ErrAuth) {
-			s.Store.Delete(cookie.Value)
-			s.clearCookie(w)
-		}
-		s.upstreamError(w, e)
-		return false
-	}
-	if e = s.Store.Update(cookie.Value, v); e != nil {
-		respond(w, 401, map[string]string{"message": "会话已失效，请重新登录"})
-		return false
-	}
-	return true
-}
 func (s *Server) materialSearch(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r) {
 		return

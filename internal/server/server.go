@@ -20,10 +20,12 @@ import (
 	"nimaime/spdhelper/internal/session"
 	"nimaime/spdhelper/internal/spd"
 	"nimaime/spdhelper/internal/update"
+	"nimaime/spdhelper/internal/version"
 	"nimaime/spdhelper/web"
 )
 
 const cookieName = "spdhelper_session"
+const informationOfficerRole = "role-000358"
 
 var publicPaths = [...]string{
 	"/",
@@ -32,7 +34,7 @@ var publicPaths = [...]string{
 	"/change-bills.js",
 	"/purchase-orders.js",
 	"/pickers.js", "/logistics.js", "/logistics-catalog.js", "/logistics-suppliers.js",
-	"/epc.js", "/consume.js", "/consumption-summary.js",
+	"/epc.js", "/consume.js", "/consumption-summary.js", "/stock-classification.js",
 	"/soap.js",
 	"/xlsx.full.min.js",
 	"/zxing.min.js",
@@ -105,12 +107,16 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("POST /api/auth/login", s.login)
 	mux.HandleFunc("POST /api/auth/logout", s.logout)
 	mux.HandleFunc("GET /api/auth/me", s.me)
+	mux.HandleFunc("GET /api/favorites", s.favorites)
+	mux.HandleFunc("PUT /api/favorites", s.favorites)
+	mux.HandleFunc("PUT /api/favorites/{page}", s.favorites)
+	mux.HandleFunc("DELETE /api/favorites/{page}", s.favorites)
 	editor := configEditor{path: configPath, requireSession: func(w http.ResponseWriter, r *http.Request) bool {
 		if r.Method == http.MethodPut {
 			s.configMu.RLock()
 			defer s.configMu.RUnlock()
 		}
-		return s.requireSession(w, r)
+		return s.requireInformationOfficer(w, r)
 	}, save: func(ctx context.Context, c config.Config, persist func() error) (reloadResult, error) {
 		return s.reloadConfig(ctx, c, persist, rebind)
 	}}
@@ -118,6 +124,8 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("GET /api/soap/interfaces", s.soapInterfaces)
 	mux.HandleFunc("POST /api/soap/call", s.soapCall)
 	mux.HandleFunc("POST /api/reports/consumption-summary", s.consumptionSummary)
+	mux.HandleFunc("GET /api/reports/stock-classification/suppliers", s.stockClassificationSuppliers)
+	mux.HandleFunc("POST /api/reports/stock-classification", s.stockClassification)
 	mux.HandleFunc("POST /api/reports/consumption-detail", s.consumptionDetail)
 	mux.HandleFunc("POST /api/reports/consumption-detail/export", s.exportConsumptionDetail)
 	mux.HandleFunc("POST /api/reports/stock/{direction}", s.stockReport)
@@ -301,6 +309,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		respond(w, 500, map[string]string{"message": "无法保存登录凭据"})
 		return
 	}
+	canManage := s.SPD.HasRole(r.Context(), v, informationOfficerRole)
 	id, e := s.Store.Create(v)
 	if e != nil {
 		respond(w, 500, map[string]string{"message": "无法保存登录会话"})
@@ -310,10 +319,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.Store.Delete(old.Value)
 	}
 	s.setCookie(w, id, v.ExpiresAt)
-	s.user(w, v)
+	s.user(w, v, canManage)
 }
-func (s *Server) user(w http.ResponseWriter, v *spd.Session) {
-	respond(w, 200, map[string]any{"app_version": s.Updater.Info().Current, "username": v.Username, "display_name": v.DisplayName, "origin_org_name": v.OriginOrgName, "origin_org_id": v.OriginOrgID, "expires_at": v.ExpiresAt, "spd_storage_key": s.Config.SPD.AppCode + "user"})
+func (s *Server) user(w http.ResponseWriter, v *spd.Session, canManage bool) {
+	respond(w, 200, map[string]any{
+		"app_version": s.Updater.Info().Current, "app_release_date": version.ReleaseDate,
+		"can_manage_application": canManage,
+		"username":               v.Username, "display_name": v.DisplayName, "origin_org_name": v.OriginOrgName,
+		"origin_org_id": v.OriginOrgID, "expires_at": v.ExpiresAt, "spd_storage_key": s.Config.SPD.AppCode + "user",
+	})
 }
 func (s *Server) upstreamError(w http.ResponseWriter, e error) {
 	if errors.Is(e, spd.ErrAuth) {
@@ -323,17 +337,40 @@ func (s *Server) upstreamError(w http.ResponseWriter, e error) {
 	respond(w, 502, map[string]string{"message": "暂时无法验证 SPD 登录状态，请检查内网连接或接口配置后重试"})
 }
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	if v := s.validatedSession(w, r); v != nil {
+		s.user(w, v, s.SPD.HasRole(r.Context(), v, informationOfficerRole))
+	}
+}
+
+func (s *Server) requireSession(w http.ResponseWriter, r *http.Request) bool {
+	return s.validatedSession(w, r) != nil
+}
+
+func (s *Server) requireInformationOfficer(w http.ResponseWriter, r *http.Request) bool {
+	v := s.validatedSession(w, r)
+	if v == nil {
+		return false
+	}
+	if !s.SPD.HasRole(r.Context(), v, informationOfficerRole) {
+		respond(w, 403, map[string]string{"message": "仅衡阳市中心医院信息员可执行此操作"})
+		return false
+	}
+	return true
+}
+
+// validatedSession verifies both the local session and its current upstream validity.
+func (s *Server) validatedSession(w http.ResponseWriter, r *http.Request) *spd.Session {
 	cookie, e := r.Cookie(cookieName)
 	if e != nil {
 		s.clearCookie(w)
 		respond(w, 401, map[string]string{"message": "请先登录"})
-		return
+		return nil
 	}
 	v, e := s.Store.Get(cookie.Value)
 	if e != nil {
 		s.clearCookie(w)
 		respond(w, 401, map[string]string{"message": "登录已过期，请重新登录"})
-		return
+		return nil
 	}
 	if e = s.SPD.Validate(r.Context(), v); e != nil {
 		if errors.Is(e, spd.ErrAuth) {
@@ -341,13 +378,13 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 			s.clearCookie(w)
 		}
 		s.upstreamError(w, e)
-		return
+		return nil
 	}
 	if e = s.Store.Update(cookie.Value, v); e != nil {
 		respond(w, 401, map[string]string{"message": "会话已失效，请重新登录"})
-		return
+		return nil
 	}
-	s.user(w, v)
+	return v
 }
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, e := r.Cookie(cookieName); e == nil {

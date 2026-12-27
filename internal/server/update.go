@@ -11,7 +11,7 @@ func (s *Server) versionInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) checkUpdate(w http.ResponseWriter, r *http.Request) {
-	if !s.requireSession(w, r) {
+	if !s.requireInformationOfficer(w, r) {
 		return
 	}
 	status, err := s.Updater.Check(r.Context())
@@ -23,7 +23,7 @@ func (s *Server) checkUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) installUpdate(w http.ResponseWriter, r *http.Request) {
-	if !s.requireSession(w, r) {
+	if !s.requireInformationOfficer(w, r) {
 		return
 	}
 	var input struct {

@@ -172,22 +172,27 @@ test('reload restores material filters, page size, page and selection from the s
  assert.equal(reopened.state().draft.keyword,'导管');assert.equal(reopened.state().draft.page_size,'20');assert.equal(reopened.state().page,2);
  assert.equal(reopened.state().selected.size,20);assert.equal(reopened.requests.filter(url=>url.includes('/snapshot')).length,0);
 });
-test('workspace restores tab order and active tab, including closed tabs',async()=>{
+test('workspace pins the overview before restored tabs and returns to it after closing other tabs',async()=>{
  const cookies=new Map();
  function workspace(){
   const elements=new Map(),document={getElementById(id){if(!elements.has(id))elements.set(id,new Element('div'));return elements.get(id);},createElement:tag=>new Element(tag),addEventListener(){},get cookie(){return [...cookies].map(([key,value])=>key+'='+value).join('; ');},set cookie(value){const entry=value.split(';')[0],separator=entry.indexOf('=');cookies.set(entry.slice(0,separator),entry.slice(separator+1));}};
-  const context=vm.createContext({document,MaterialData:require('../web/material-cache.js'),sessionStorage:{getItem(){return null;},setItem(){},removeItem(){}},AbortController,setTimeout:()=>0,clearTimeout(){},setInterval(){},fetch:async()=>({ok:true,json:async()=>({username:'alice'})})});
+  const context=vm.createContext({document,MaterialData:require('../web/material-cache.js'),sessionStorage:{getItem(){return null;},setItem(){},removeItem(){}},AbortController,setTimeout:()=>0,clearTimeout(){},setInterval(){},fetch:async url=>({ok:true,json:async()=>url==='/api/favorites'?['overview']:({username:'alice'})})});
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/materials-page.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8'),context);
   return context;
  }
  const first=workspace();await settle();
  vm.runInContext("openPage(2,'stop');openPage(5,'dept');closePage('overview');",first);
+ assert.equal(vm.runInContext('JSON.stringify([...openTabs.keys()])',first),'["overview","stop","dept"]');
+ assert.equal(vm.runInContext("$('tabbar').children[0].children.length",first),1);
+ assert.notEqual(vm.runInContext("$('tabbar').children[0].children[0].draggable",first),true);
+ assert.equal(vm.runInContext('favorites.ids.has("overview")',first),false);
+ vm.runInContext("writePreference('tabs',{items:['stop','dept'],activeItem:'dept',activeModule:5});",first);
  const reopened=workspace();await settle();
- assert.equal(vm.runInContext('JSON.stringify([...openTabs.keys()])',reopened),'["stop","dept"]');
+ assert.equal(vm.runInContext('JSON.stringify([...openTabs.keys()])',reopened),'["overview","stop","dept"]');
  assert.equal(vm.runInContext('activeItem',reopened),'dept');
  vm.runInContext("closePage('dept');closePage('stop');",reopened);
- const empty=workspace();await settle();assert.equal(vm.runInContext('openTabs.size',empty),0);assert.equal(vm.runInContext('activeItem',empty),null);
+ const onlyOverview=workspace();await settle();assert.equal(vm.runInContext('openTabs.size',onlyOverview),1);assert.equal(vm.runInContext('activeItem',onlyOverview),'overview');
 });
 test('column sorting and visibility/order/width persist, export options are mutually exclusive',async()=>{
  const browser={cookies:new Map(),session:new Map()},cached={...dataset([row(2),row(10),row(1)]),complete:true};

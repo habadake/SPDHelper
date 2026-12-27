@@ -28,6 +28,12 @@ WHERE b.status = 1
 ORDER BY name, c.id`)
 }
 
+func (s *Service) StockClassificationSuppliers(ctx context.Context) ([]Supplier, error) {
+	return s.listSuppliers(ctx, `SELECT DISTINCT hob.prov_id, hob.prov_name
+FROM hos_out_balance hob
+WHERE hob.prov_id <> '' AND hob.prov_name <> ''`)
+}
+
 func (s *Service) listSuppliers(ctx context.Context, query string) ([]Supplier, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.QueryTimeout)
 	defer cancel()
