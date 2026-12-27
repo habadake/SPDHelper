@@ -111,13 +111,10 @@ class TablePagination {
 class LayoutTable {
   constructor(id, fields, actions = [], {showSelectAll = true, showFieldSettings = true, primaryButton = null, filename = "表格数据.xlsx", exportRowNumbers = false, summaryExport = null, paginationMode = "local", pageSize = 50, loadPage = null, pinnedColumns = 0, sortable = true, exportAll = null} = {}) {
     this.id = id;
-    this.fields = fields.map(([key, label, width, required, display = {type:"normal"}]) => ({key, label, width, required, display}));
+    this.setFields(fields);
     this.actions = actions;
-    this.order = this.columnKeys();
     this.pinnedColumns = pinnedColumns;
     this.lockedCount = Math.max(1, pinnedColumns);
-    this.hidden = [];
-    this.widths = {};
     this.rows = [];
     this.root = el('div', 'panel layout-table');
     this.showSelectAll = showSelectAll;
@@ -164,8 +161,15 @@ class LayoutTable {
     this.loadedPageSize = pageSize;
     this.pagination = new TablePagination({mode:paginationMode,pageSize,onChange:(page,size)=>this.changePage(page,size)});
     this.root.append(this.controls, this.wrap, this.pagination.root);
-    this.ready = this.restore();
+    this.ready = this.id ? this.restore() : Promise.resolve();
     this.render();
+  }
+  setFields(fields) {
+    this.fields = fields.map(([key, label, width, required, display = {type:"normal"}]) => ({key, label, width, required, display}));
+    this.order = this.columnKeys();
+    this.hidden = [];
+    this.widths = {};
+    this.sort = null;
   }
   columnKeys() { return this.fields.filter(f => f.display.column !== false).map(f => f.key); }
   async restore() {
@@ -182,6 +186,7 @@ class LayoutTable {
     } catch (e) { this.error.textContent = e.message; }
   }
   save() {
+    if (!this.id) return;
     const body = JSON.stringify({order:this.order, hidden:this.hidden, widths:this.widths, sort:this.sort, direction:this.direction});
     this.pending = (this.pending || Promise.resolve()).catch(()=>{}).then(()=>api('/api/table-layout/'+this.id,{method:'PUT',body})).catch(e=>{this.error.textContent = e.message;});
   }
@@ -289,7 +294,7 @@ class LayoutTable {
       const th=el('th','data-column'),button=el(this.sortable?'button':'span','column-sort',field.label),handle=el('span','column-resize');
       if(this.sort===field.key)button.append(el('span','sort-arrow',this.direction===-1?'▼':'▲'));
       if(this.sortable)button.onclick=()=>{this.direction=this.sort===field.key?-(this.direction||1):1;this.sort=field.key;this.save();this.render();};
-      const movable=this.order.indexOf(field.key)>=this.lockedCount;
+      const movable=!!this.id && this.order.indexOf(field.key)>=this.lockedCount;
       th.draggable=movable;
       th.ondragstart=e=>{if(!movable){e.preventDefault();return;}dragged=field.key;e.dataTransfer.setData('text/plain',field.key);};
       th.ondragover=e=>{if(movable&&dragged&&dragged!==field.key&&dragged!==this.order[0]){e.preventDefault();th.classList.add('column-drop-target');}};
@@ -306,7 +311,9 @@ class LayoutTable {
         handle.onpointercancel=()=>this.render();
       };
       pin(th, field);
-      th.append(button,handle);header.append(th);
+      th.append(button);
+      if (this.id) th.append(handle);
+      header.append(th);
     }
     if(this.actions.length){widths.addActionColumn();const th=el('th','material-action-column');th.append(el('span','table-action-content','操作'));header.append(th);}
     head.append(header);
@@ -407,9 +414,10 @@ class LayoutTable {
       return cells;
     })});
     const filename = summary?.filename ?? this.filename;
+    const downloadName = typeof filename === 'function' ? filename() : filename;
     const response=await fetch('/api/table-export',{method:'POST',headers:{'Content-Type':'application/json'},body});
     if(!response.ok)throw new Error('导出失败');
-    const url=URL.createObjectURL(await response.blob()),link=el('a');link.href=url;link.download=typeof filename==='function'?filename():filename;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    const url=URL.createObjectURL(await response.blob()),link=el('a');link.href=url;link.download=downloadName;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
 }
 function createTableStamp({text, color, engraving}, direction = 'straight') {

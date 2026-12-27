@@ -19,7 +19,11 @@ type SupplierAccount struct {
 type Config struct {
 	GitHubRepositoryURL string          `json:"github_repository_url"`
 	SupplierAccount     SupplierAccount `json:"supplier_account"`
-	Server              struct {
+	SOAP                struct {
+		SPDWSDLURL string `json:"spd_wsdl_url"`
+		HRPURL     string `json:"hrp_url"`
+	} `json:"soap"`
+	Server struct {
 		Listen       string `json:"listen"`
 		CookieSecure bool   `json:"cookie_secure"`
 		SessionHours int    `json:"session_hours"`
@@ -81,6 +85,23 @@ func Parse(path string, b []byte) (Config, error) {
 		return c, fmt.Errorf("spd.base_url 无效")
 	}
 	c.SPD.BaseURL = strings.TrimRight(c.SPD.BaseURL, "/")
+	for _, setting := range []struct {
+		key          string
+		value        *string
+		defaultValue string
+	}{
+		{"soap.spd_wsdl_url", &c.SOAP.SPDWSDLURL, "http://10.10.1.143:8099/spd/service/ws?wsdl"},
+		{"soap.hrp_url", &c.SOAP.HRPURL, "http://10.10.1.143:8098/settle/service/ws"},
+	} {
+		*setting.value = strings.TrimSpace(*setting.value)
+		if *setting.value == "" {
+			*setting.value = setting.defaultValue
+		}
+		endpoint, err := url.Parse(*setting.value)
+		if err != nil || endpoint.Hostname() == "" || (endpoint.Scheme != "http" && endpoint.Scheme != "https") || endpoint.User != nil || endpoint.Fragment != "" {
+			return c, fmt.Errorf("%s 无效", setting.key)
+		}
+	}
 	if c.SPD.CenterDeptID == "" {
 		c.SPD.CenterDeptID = "h00a2org-11899"
 	}

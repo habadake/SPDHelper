@@ -30,8 +30,10 @@ var publicPaths = [...]string{
 	"/app.js",
 	"/config-form.js",
 	"/change-bills.js",
+	"/purchase-orders.js",
 	"/pickers.js", "/logistics.js", "/logistics-catalog.js", "/logistics-suppliers.js",
 	"/epc.js", "/consume.js", "/consumption-summary.js",
+	"/soap.js",
 	"/xlsx.full.min.js",
 	"/zxing.min.js",
 	"/zxing_reader.wasm",
@@ -113,6 +115,8 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 		return s.reloadConfig(ctx, c, persist, rebind)
 	}}
 	mux.HandleFunc("GET /api/settings/config", editor.serve)
+	mux.HandleFunc("GET /api/soap/interfaces", s.soapInterfaces)
+	mux.HandleFunc("POST /api/soap/call", s.soapCall)
 	mux.HandleFunc("POST /api/reports/consumption-summary", s.consumptionSummary)
 	mux.HandleFunc("POST /api/reports/consumption-detail", s.consumptionDetail)
 	mux.HandleFunc("POST /api/reports/consumption-detail/export", s.exportConsumptionDetail)
@@ -137,6 +141,9 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("POST /api/change-bills", s.changeBills)
 	mux.HandleFunc("GET /api/change-bills/{id}/{mode}", s.changeBills)
 	mux.HandleFunc("POST /api/change-bills/{id}/{mode}", s.changeBillAction)
+	mux.HandleFunc("POST /api/purchase-orders", s.purchaseOrders)
+	mux.HandleFunc("GET /api/purchase-orders/suppliers", s.purchaseOrders)
+	mux.HandleFunc("GET /api/purchase-orders/{billID}", s.purchaseOrders)
 	mux.HandleFunc("GET /api/table-layout/{id}", s.tableLayout)
 	mux.HandleFunc("PUT /api/table-layout/{id}", s.tableLayout)
 	mux.HandleFunc("POST /api/table-export", s.tableExport)

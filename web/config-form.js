@@ -29,6 +29,10 @@ const configGroups = [
     ['export_timeout_seconds', '快照与导出超时（秒）', 'number', '全量快照和数据库导出查询的等待时间。留空使用 120 秒。', 120, 1, 600],
     ['max_export_rows', '单次导出行数上限', 'number', '超过上限时需缩小筛选范围。留空使用 50000 行。', 50000, 1, 200000]
   ]],
+  ['soap', 'SPD / HRP 接口', [
+    ['spd_wsdl_url', 'SPD WSDL 地址', 'url', '高值库存校验、低值库存校验和高值计费使用的服务定义地址。留空使用附件地址。', 'http://10.10.1.143:8099/spd/service/ws?wsdl'],
+    ['hrp_url', 'HRP SOAP 地址', 'url', '资料、结算和发票接口共用的服务地址。留空使用附件地址。', 'http://10.10.1.143:8098/settle/service/ws']
+  ]],
   ['supplier_account', '供应商平台自动重登', [
     ['username', '供应商用户名', 'text', '业务接口返回登录失效时，用此账号自动重登。与密码同时留空可关闭。'],
     ['password', '供应商密码', 'password', '与供应商用户名一同填写。']

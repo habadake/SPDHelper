@@ -61,10 +61,20 @@
 | 瑞华 RFID 打印 | `瑞华RFID打印.py` | Excel 库存/EPC 对照 → 独立打印库 `print_task` 写入 |
 | 唯一码二维码 | `唯一码生成二维码.py` | 本地表格转二维码工具 |
 | 招采比对 | `招采比对.py`、`招标时间/过筛.py` | 本地 Excel 筛选、编码标准化及匹配 |
-| SPD SOAP | `SPDWS.py` | 历史 `/spd/service/ws?wsdl`，SPI101 调用，含 SPI201/SPI103 示例参数 |
-| HRP SOAP | `HRP.py` | 历史 `/settle/service/ws`，spdApiServer / settleDetail 查询与导出 |
+| SPD SOAP | `SPDWS.py` | SPI101 高值库存校验、SPI201 低值库存校验、SPI103 高值计费。由服务端读取 WSDL 构造 SOAP 请求，参数按附件以 JSON 字符串传入。 |
+| HRP SOAP | 《衡阳市中心医院 SPD-用友HRP接口方案》v260513、`HRP.py` | `spdApiServer(arg0, arg1)`，接口编号放在 `arg0`。表格和 XLSX 按接口映射中文字段，附加字段保留原名。 |
 
-用户本轮提供的 `192.168.31.1:58083` 是 SPD 只读数据库配置。HIS Oracle、打印库、SOAP 的历史地址与账户均未接入运行配置；上述写入能力不属于当前框架实现。
+在「系统工具 → 接口协同 → SPD / HRP 接口」选择接口后，页面按接口显示参数、返回字段及本地分页，支持将本次全部结果导出为 XLSX。SPI103 支持多条计费明细，提交前显示确认。可在本机配置编辑器修改 `soap.spd_wsdl_url` 和 `soap.hrp_url`，留空使用附件中的地址。SOAP 服务地址与 SPD 原站及只读数据库地址分别配置。
+
+### HRP WebService
+
+| 查询内容 | 接口编号 | 业务参数 arg1 |
+| --- | --- | --- |
+| 耗材、厂家、供应商、科室资料 | `goodsDict`、`madeDict`、`provDict`、`deptDict` | 空字符串 |
+| 结算明细 | `settleDetail` | 记账日期范围，格式为 `YYYY-MM-DD~YYYY-MM-DD` |
+| 发票主表、发票明细 | `invoiceMain`、`invoiceDetail` | 收票日期范围，格式同上 |
+
+发票明细实际返回的 `name` 是产品名称，`NAME` 是厂家名称，`mfrs_id` 是厂家编码，`price` 是单价。日期字段的毫秒时间戳沿用原脚本的 UTC 转换。接口文档中的操作员、物资需求申请单、出入库主表及明细、价格审批单均标注为“无需对接”的数据库视图。
 
 ## 后续接入约定
 

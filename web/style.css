@@ -1969,6 +1969,39 @@ select:focus {
 .bill-dialog { width:min(95vw,1300px); max-width:95vw; }
 .bill-dialog .layout-scroll { max-height:55vh; min-height:190px; }
 
+.tab-page > .purchase-order-filters {
+  position: relative;
+  z-index: 5;
+  flex-shrink: 0;
+  overflow: visible;
+}
+.purchase-order-filters .material-filters {
+  gap: 12px 18px;
+  padding: 12px 16px 16px;
+}
+.purchase-order-info {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border: 1px solid #e0e8f3;
+  border-radius: 8px;
+  background: #f7faff;
+}
+.purchase-order-info > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+}
+.purchase-order-info-wide { grid-column: span 2; }
+.purchase-order-info dt { color: #607088; font-size: 12px; white-space: nowrap; }
+.purchase-order-info dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .purchase-order-info { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .logistics-panel { margin-bottom:14px; }
 .logistics-panel .panel-heading { padding:12px 20px; gap:12px; flex-wrap:wrap; }
 .logistics-panel .panel-heading .muted { margin-right:auto; color:#607088; }
@@ -1983,6 +2016,17 @@ select:focus {
   margin:0;
   min-width:0;
 }
+.soap-panel .filter-field > span {
+  display:block;
+  color:#607088;
+  font-size:12px;
+  margin-bottom:8px;
+}
+.soap-panel .filter-field > input { width:100%; }
+.soap-details { border:0; margin:0; min-width:0; padding:0 20px 16px; }
+.soap-details legend { padding:0; font-weight:600; }
+.soap-details .logistics-filters { align-items:end; padding:10px 0; }
+.soap-details .logistics-filters > button { justify-self:start; }
 .logistics-departments>label { display:block; font-size:12px; color:#607088; margin-bottom:8px; }
 .logistics-departments .dept-picker { margin:0; position:relative; }
 .logistics-departments .dept-picker-toggle {
