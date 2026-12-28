@@ -12,7 +12,16 @@ const modules = [
   { name: '采购管理', groups: [{ name: '采购业务', items: [['purchase-orders', '采购单管理', '查询采购单及明细'], ['stop', '批量停采', '批量提交停采变更'], ['transit', '关闭在途采购单', '采购单、科室申购单查询与关闭', '/spdHERPService/order/purchase/getPurchase/{bill_id} · /spdHERPService/order/purchase/closePurchaseList · /spdHERPService/applyMgr/deptBuySub/listVo/']] }] },
   { name: '高值管理', groups: [{ name: '追溯与消耗', items: [['epc', 'EPC 追溯', 'EPC 流转追溯查询', 'GET /spdHERPService/stockPile/epcTracability'], ['exception', '高值异常查询', '高值柜异常领用查询与 EPC 追溯'], ['consume', '批量补消耗', '高值耗材补消耗', 'POST /spdHERPService/stockMgr/uniqueConsume/sickerBillingQuery · POST /spdHERPService/stockMgr/uniqueConsume/saveSickerBilling']] }, { name: '价表管理', items: [['price', 'EPC 价表激活', 'EPC 关联产品查询及 HIS 价表操作']] }] },
   { name: '报表中心', groups: [{ name: '消耗报表', items: [['summary', '消耗查询汇总表', '按科室和产品汇总消耗数量与金额'], ['consumption-detail', '消耗查询明细表', '按计费科室、产品查看消耗明细']] }, { name: '耗材入出库报表', items: [['stock-in', '入库明细表', '按记账时间查询耗材入库'], ['stock-out', '出库明细表', '按记账时间查询耗材出库']] }, { name: '专项报表', items: [['logistics', '后勤报表', '查询中心库后勤物资出入库流水'], ['stock-classification', '物资入库分类汇总三', '按结算月份和供应商汇总物资分类金额']] }] },
-  { name: '系统工具', groups: [{ name: '基础工具', items: [['dept', '科室信息', '科室列表及科室详情缓存', 'POST /spdHERPService/SysOrgConfig/getSysOrgList · POST /platformService/sys/org/getTheOrg'], ['rfid', 'RFID 与二维码', '瑞华 RFID 打印、唯一码二维码']] }, { name: '接口协同', items: [['spc', 'SPC 接口重推', 'SPC101 / SPC102 及价表启停'], ['his', 'HIS 价表维护', '价表启停、调价及高值标识维护'], ['soap', 'SPD / HRP 接口', '查询与调用 SPD 和 HRP 接口']] }] }
+    {
+        name: '系统工具',
+        groups: [{
+            name: '基础工具',
+            items: [['dept', '科室管理', '查询、新增和编辑科室资料'], ['dept-staff', '科室人员管理', '按科室查询人员、重置密码'], ['scheduled-tasks', '定时任务', '管理耗材全量更新和院区一键导入'], ['rfid', 'RFID 与二维码', '瑞华 RFID 打印、唯一码二维码']]
+        }, {
+            name: '接口协同',
+            items: [['spc', 'SPC 接口重推', 'SPC101 / SPC102 及价表启停'], ['his', 'HIS 价表维护', '价表启停、调价及高值标识维护'], ['soap', 'SPD / HRP 接口', '查询与调用 SPD 和 HRP 接口']]
+        }]
+    }
 ];
 const overviewId = 'overview';
 let activeModule = 0, activeItem = overviewId, currentUser = null, checking = false;
@@ -54,6 +63,10 @@ $('login-form').addEventListener('submit', async e => {
 async function logout() { try { await api('/api/auth/logout', { method: 'POST', body: '{}' }); showLogin(); } catch (e) { if (currentUser) { $('session-warning').textContent = e.message; $('session-warning').hidden = false; } else { $('connection-message').textContent = e.message; } } }
 $('logout').addEventListener('click', logout); $('return-login').addEventListener('click', logout); $('retry').addEventListener('click', () => { show('loading'); restore(); });
 function el(tag, cls, text) { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; }
+
+function canOpenPage(id) {
+    return pageDirectory.has(id) && (id !== 'scheduled-tasks' || currentUser?.can_manage_application === true);
+}
 function openPage(moduleIndex, itemId = modules[moduleIndex].groups[0].items[0][0]) {
   activeModule = moduleIndex;
   activeItem = itemId;
@@ -188,7 +201,21 @@ function render() {
   modules.forEach((m, i) => { const b = el('button', i === activeModule ? 'active' : '', m.name); b.type = 'button'; if (i === activeModule) b.setAttribute('aria-current', 'page'); b.onclick = () => openPage(i); $('top-nav').append(b); });
   $('section-title').textContent = mod.name; $('side-nav').replaceChildren();
   let selected = null;
-  mod.groups.forEach(group => { const details = el('details'); details.open = true; details.append(el('summary', '', group.name)); group.items.forEach(item => { if (item[0] === activeItem) selected = item; const b = el('button', item[0] === activeItem ? 'active' : '', item[1]); b.type = 'button'; if (item[0] === activeItem) b.setAttribute('aria-current', 'page'); b.onclick = () => openPage(activeModule, item[0]); details.append(b); }); $('side-nav').append(details); });
+    mod.groups.forEach(group => {
+        const details = el('details');
+        details.open = true;
+        details.append(el('summary', '', group.name));
+        group.items.forEach(item => {
+            if (!canOpenPage(item[0])) return;
+            if (item[0] === activeItem) selected = item;
+            const b = el('button', item[0] === activeItem ? 'active' : '', item[1]);
+            b.type = 'button';
+            if (item[0] === activeItem) b.setAttribute('aria-current', 'page');
+            b.onclick = () => openPage(activeModule, item[0]);
+            details.append(b);
+        });
+        $('side-nav').append(details);
+    });
     $('breadcrumb').textContent = selected ? pageDirectory.get(activeItem).path : mod.name;
   if (selected) ensureTab(activeModule, selected);
   renderTabs();
@@ -213,7 +240,7 @@ function restoreTabs() {
   const saved = readPreference('tabs');
     setTabbarCollapsed(saved?.collapsed === true);
   const storedIds = Array.isArray(saved?.items) ? saved.items : [];
-  const tabs = [...new Set([overviewId, ...storedIds])].filter(id => pageDirectory.has(id));
+    const tabs = [...new Set([overviewId, ...storedIds])].filter(canOpenPage);
   activeItem = tabs.includes(saved?.activeItem) ? saved.activeItem : overviewId;
   activeModule = pageDirectory.get(activeItem).moduleIndex;
   for (const id of tabs) { const { item, moduleIndex } = pageDirectory.get(id); ensureTab(moduleIndex, item); }
@@ -228,7 +255,7 @@ async function loadFavorites() {
   try {
     const ids = await api('/api/favorites');
     if (state !== favorites) return;
-    state.ids = new Set(ids.filter(id => id !== overviewId && pageDirectory.has(id)));
+      state.ids = new Set(ids.filter(id => id !== overviewId && canOpenPage(id)));
     state.ready = true;
   } catch (error) {
     if (state !== favorites) return;
@@ -380,6 +407,9 @@ function renderPage(content, selected) {
   else if (selected[0] === 'consumption-detail') renderConsumptionReport(content,true);
   else if (selected[0] === 'stock-in' || selected[0] === 'stock-out') renderStockReport(content,selected[0] === 'stock-in' ? 'in' : 'out');
   else if (selected[0] === 'logistics-catalog') renderLogisticsCatalog(content);
+  else if (selected[0] === 'dept') renderDepartments(content);
+  else if (selected[0] === 'scheduled-tasks') renderScheduledTasks(content);
+  else if (selected[0] === 'dept-staff') renderDepartmentStaff(content);
   else if (selected[0] === 'logistics-suppliers') renderLogisticsSuppliers(content);
   else if (selected[0] === 'purchase-orders') renderPurchaseOrders(content);
   else if (selected[0] === 'consume') renderConsume(content); else if (selected[0] === 'exception') renderCabinetExceptions(content); else if (selected[0] === 'epc') renderEPC(content); else if (selected[0] === 'change-details') renderChangeDetails(content); else if (selected[0] === 'change-bills') renderChangeBills(content); else if (selected[0] === 'goods' || selected[0] === 'export') renderMaterials(content); else if (selected[0] === 'overview') renderOverview(content); else {

@@ -19,6 +19,7 @@ import (
 const (
 	transitPurchase = "采购在途"
 	transitApply    = "请购在途"
+	applyClosePath  = "/unitPackageService/applyMgr/deptBuyMain/colseBill"
 	applySubPath    = "/spdHERPService/applyMgr/deptBuySub/"
 )
 
@@ -130,7 +131,7 @@ func (s *Server) closeChangeTransit(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if order.kind == transitApply {
-			results = append(results, s.closeTransitApply(ctx, login, user, order, reason)...)
+			results = append(results, s.closeTransitApply(ctx, login, corp, order, reason)...)
 		} else {
 			results = append(results, s.closeTransitPurchase(ctx, login, cookie.Value, corp, user, order, reason)...)
 		}
@@ -201,43 +202,82 @@ func (s *Server) closeTransitPurchase(ctx context.Context, login *spd.Session, s
 	}
 }
 
-func (s *Server) closeTransitApply(ctx context.Context, login *spd.Session, user string, o transitOrder, reason string) []transitResult {
+func (s *Server) applyLines(ctx context.Context, login *spd.Session, corp, bill string) ([]purchaseCloseRow, error) {
+	res, err := s.SPD.DoJSON(ctx, login, http.MethodPost, applySubPath+"listVo/", map[string]string{"billId": bill})
+	var lines []purchaseCloseRow
+	if err != nil || purchaseCloseRow(res).text("code") != "0" || json.Unmarshal(res["data"], &lines) != nil || lines == nil {
+		return nil, errors.New("无法读取请购明细")
+	}
+	seen := map[string]bool{}
+	for _, line := range lines {
+		id, hos := line.text("id"), line.text("hosId")
+		if id == "" || seen[id] || line.text("billId") != bill || (hos != "" && hos != corp) {
+			return nil, errors.New("无法唯一核对请购明细")
+		}
+		seen[id] = true
+	}
+	return lines, nil
+}
+
+func (s *Server) closeTransitApply(ctx context.Context, login *spd.Session, corp string, o transitOrder, reason string) []transitResult {
 	key := "apply:" + o.bill
 	if _, busy := s.purchaseOrderCloses.LoadOrStore(key, struct{}{}); busy {
 		return o.result("跳过", "请购单正在关闭")
 	}
 	defer s.purchaseOrderCloses.Delete(key)
-	res, err := s.SPD.DoJSON(ctx, login, http.MethodPost, applySubPath+"listVo/", map[string]string{"billId": o.bill})
-	var lines []purchaseCloseRow
-	if err != nil || purchaseCloseRow(res).text("code") != "0" || json.Unmarshal(res["data"], &lines) != nil {
-		return o.result("失败", "无法读取请购明细")
+	lines, err := s.applyLines(ctx, login, corp, o.bill)
+	if err != nil {
+		return o.result("失败", err.Error())
 	}
 	var matching []purchaseCloseRow
-	seen := map[string]bool{}
 	for _, line := range lines {
-		id, state := line.text("id"), line.text("subState")
-		if id == "" || seen[id] || line.text("billId") != o.bill {
-			return o.result("跳过", "无法唯一核对请购明细")
+		switch line.text("subState") {
+		case "", "20", "50", "70", "99":
+			continue
 		}
-		seen[id] = true
-		if o.goods[line.text("goodsId")] && line.text("ableClose") == "1" && state != "" && state != "20" && state != "99" {
+		if o.goods[line.text("goodsId")] && line.text("ableClose") == "1" {
 			matching = append(matching, line)
 		}
 	}
 	return o.closeLines(matching, "goodsId", "请购", func(line purchaseCloseRow) string {
-		payload := map[string]any{"id": line["id"], "billId": line["billId"], "goodsId": line["goodsId"], "subState": line["subState"], "shutdownOperator": user, "closeReason": reason}
-		res, err := s.SPD.DoJSON(ctx, login, http.MethodPost, applySubPath+"closeDeptBuySub/", payload)
+		// applyListBuy submits the complete SPD row. closeDeptBuySub is a rejection action.
+		payload := make(map[string]any, len(line)+4)
+		for k, v := range line {
+			payload[k] = v
+		}
+		payload["closeReason"] = reason
+		payload["menuUrl"] = "applyListBuy"
+		payload["operationName"] = "明细关闭"
+		payload["menuVue"] = "views/unitPackage/deptartmentManagement/applyListBuy.vue"
+		res, err := s.SPD.DoJSON(ctx, login, http.MethodPost, applyClosePath, payload)
 		code := purchaseCloseRow(res).text("code")
 		if err != nil || code == "" {
 			return "未能确认请购关闭结果，请核对原站状态"
 		}
-		if code == "0" || code == "98" {
-			return ""
+		if code != "0" && code != "99" {
+			if msg := strings.TrimSpace(purchaseCloseRow(res).text("msg")); msg != "" {
+				return msg
+			}
+			return fmt.Sprintf("SPD 拒绝关闭请购明细（%s）", code)
 		}
-		if msg := strings.TrimSpace(purchaseCloseRow(res).text("msg")); msg != "" {
-			return msg
+		updated, err := s.applyLines(ctx, login, corp, o.bill)
+		if err != nil {
+			return "提交后" + err.Error() + "，请核对原站状态"
 		}
-		return fmt.Sprintf("SPD 拒绝关闭请购明细（%s）", code)
+		for _, current := range updated {
+			if current.text("id") != line.text("id") || current.text("goodsId") != line.text("goodsId") {
+				continue
+			}
+			state := current.text("subState")
+			if state == "99" {
+				return ""
+			}
+			if state != "" {
+				status := strings.TrimSpace(state + " " + current.text("subStateStr"))
+				return fmt.Sprintf("请购明细 %s 回查未关闭（状态 %s）", line.text("id"), status)
+			}
+		}
+		return "无法回查确认请购明细 " + line.text("id") + " 已关闭，请核对原站状态"
 	})
 }
 

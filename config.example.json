@@ -4,8 +4,7 @@
                    "listen":  ":8080",
                    "cookie_secure":  false,
                    "session_hours":  168,
-      "data_dir": "data",
-      "material_refresh_minutes": 30
+      "data_dir": "data"
                },
     "spd": {"center_dept_id": "h00a2org-11899",
                 "base_url":  "http://192.168.31.1:58081",

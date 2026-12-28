@@ -68,6 +68,10 @@ func (e *configEditor) serve(w http.ResponseWriter, r *http.Request) {
 		respond(w, 400, map[string]string{"message": "无法读取提交的配置，文件大小上限为 1 MiB"})
 		return
 	}
+	if hasLegacyTasks(content) {
+		respond(w, 400, map[string]string{"message": "请移除旧定时配置，改在系统工具的定时任务页设置"})
+		return
+	}
 	next, err := config.Parse(e.path, content)
 	if err != nil {
 		respond(w, 400, map[string]string{"message": err.Error()})

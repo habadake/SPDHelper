@@ -253,8 +253,30 @@ test('workspace restores tabs and tab bar visibility, with the overview pinned',
      const tabbar = document.getElementById('tabbar'), toggle = document.getElementById('tabbar-toggle');
      tabbar.querySelector = () => tabbar.children.find(tab => tab.className === 'page-tab active');
      toggle.append(new Element('span'));
-  const context=vm.createContext({document,MaterialData:require('../web/material-cache.js'),sessionStorage:{getItem(){return null;},setItem(){},removeItem(){}},AbortController,setTimeout:()=>0,clearTimeout(){},setInterval(){},fetch:async url=>({ok:true,json:async()=>url==='/api/favorites'?['overview']:({username:'alice'})})});
+     const context = vm.createContext({
+         document,
+         Option: Element,
+         MaterialData: require('../web/material-cache.js'),
+         sessionStorage: {
+             getItem() {
+                 return null;
+             }, setItem() {
+             }, removeItem() {
+             }
+         },
+         AbortController,
+         setTimeout: () => 0,
+         clearTimeout() {
+         },
+         setInterval() {
+         },
+         fetch: async url => ({
+             ok: true,
+             json: async () => url === '/api/favorites' ? ['overview'] : url === "/api/departments" ? {rows: []} : ({username: 'alice'})
+         })
+     });
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/materials-page.js'),'utf8'),context);
+     for (const file of ['change-bills.js', 'departments.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../web', file), 'utf8'), context);
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8'),context);
   return context;
  }
@@ -816,4 +838,170 @@ test('在途单仅提交勾选行的完整物资 ID，处理后刷新并清空�
     assert.equal(reads, 2);
     assert.equal(button.disabled, true);
     assert.match(dialog.querySelectorAll('summary')[0].textContent, /成功 1/);
+});
+
+test('科室管理全量展示，新增和编辑弹窗保存后刷新', async () => {
+    const h = pageHarness();
+    await settle();
+    const page = new Element('section');
+    page.root = true;
+    const rows = Array.from({length: 80}, (_, i) => ({
+        id: 'd' + i,
+        name: '科室' + i,
+        kind: i ? '0' : '4',
+        address: '一楼',
+        erp: '001',
+        remark: '',
+        version: 2
+    }));
+    let reads = 0;
+    const writes = [];
+    h.context.api = async (url, options) => {
+        if (url === '/api/table-layout/dept') return null;
+        assert.equal(url, '/api/departments');
+        if (options?.method === 'POST') {
+            writes.push(JSON.parse(options.body));
+            return {warning: ''};
+        }
+        reads++;
+        return {rows};
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/departments.js'), 'utf8'), h.context);
+    h.context.renderDepartments(page);
+    await settle();
+    const grid = page.children[0], body = grid.querySelectorAll('tbody')[0];
+    assert.equal(body.children.length, 80);
+    assert.equal(body.querySelectorAll('input').length, 0);
+    assert.equal(grid.querySelectorAll('select').length, 0);
+    assert.equal(body.children[0].children[4].textContent, '医技');
+    assert.equal(body.children[1].children[4].textContent, '临床');
+    const add = grid.children[0].children[0];
+    assert.equal(add.textContent, '新增');
+    add.onclick();
+    const form = page.querySelectorAll('form')[0];
+    form.querySelectorAll('input')[0].value = '新科室';
+    await form.onsubmit({
+        preventDefault() {
+        }
+    });
+    assert.deepEqual(writes[0], {name: '新科室', address: '', kind: '0', erp: '', remark: ''});
+    grid.querySelectorAll('tbody')[0].querySelectorAll('button')[0].onclick();
+    const edit = page.querySelectorAll('form').at(-1);
+    assert.equal(edit.querySelectorAll('input')[0].readOnly, true);
+    edit.querySelectorAll('input').at(-1).value = '修改';
+    await edit.onsubmit({
+        preventDefault() {
+        }
+    });
+    assert.deepEqual(writes[1], {...rows[0], remark: '修改'});
+    assert.equal(reads, 3);
+});
+
+test('科室人员管理在本地筛选和分页，仅确认后重置当前行的密码', async () => {
+    const h = pageHarness();
+    await settle();
+    const page = new Element('section');
+    page.root = true;
+    const rows = Array.from({length: 51}, (_, i) => ({
+        userId: 'u' + i,
+        userCode: 'test' + i,
+        ename: '人员' + i,
+        orgId: i === 50 ? 'b' : 'a',
+        orgName: i === 50 ? '二科' : '一科',
+        job: '护士'
+    }));
+    let reads = 0, confirmed = false;
+    const writes = [];
+    h.context.window = {
+        confirm: message => {
+            assert.match(message, /人员50（test50）/);
+            return confirmed;
+        }
+    };
+    h.context.api = async (url, options) => {
+        if (url === '/api/table-layout/dept-staff') return null;
+        if (url === '/api/department-staff') {
+            reads++;
+            return {rows};
+        }
+        assert.equal(url, '/api/department-staff/reset-password');
+        assert.equal(options.method, 'POST');
+        writes.push(JSON.parse(options.body));
+        return {password: 'mock-password'};
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/departments.js'), 'utf8'), h.context);
+    h.context.renderDepartmentStaff(page);
+    await settle();
+    const grid = page.children[0], body = () => grid.querySelectorAll('tbody')[0];
+    const add = grid.children[0].children[0];
+    assert.equal(add.textContent, '新增');
+    assert.equal(add.disabled, true);
+    assert.equal(body().children.length, 50);
+    assert.equal(body().querySelectorAll('input').length, 0);
+    grid.querySelectorAll('button').find(b => b.textContent === '下一页').onclick();
+    assert.equal(body().children.length, 1);
+    const select = grid.children[0].querySelectorAll('select')[0];
+    select.value = 'a';
+    select.onchange();
+    assert.equal(body().children.length, 50);
+    select.value = 'b';
+    select.onchange();
+    assert.equal(body().children.length, 1);
+    assert.equal(reads, 1);
+    const [edit, reset] = body().querySelectorAll('button');
+    assert.equal(edit.textContent, '编辑');
+    assert.equal(edit.disabled, true);
+    assert.equal(reset.textContent, '重置密码');
+    await reset.onclick();
+    assert.equal(writes.length, 0);
+    confirmed = true;
+    await reset.onclick();
+    assert.deepEqual(writes, [{userId: 'u50', userCode: 'test50', orgId: 'b'}]);
+    assert.match(h.alerts.at(-1), /新密码为：mock-password/);
+});
+
+test('定时任务分别保存并保留另一项的待保存修改', async () => {
+    const h = pageHarness();
+    await settle();
+    const page = new Element('section'), writes = [];
+    h.context.api = async (url, options) => {
+        if (url === '/api/scheduled-tasks') return [
+            {id: 'material-snapshot', enabled: true, interval_minutes: 30, next_run: new Date()},
+            {id: 'branch-import', enabled: false, interval_minutes: 30}
+        ];
+        const settings = JSON.parse(options.body);
+        writes.push([url, options.method, settings]);
+        return {...settings, next_run: new Date()};
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/scheduled-tasks.js'), 'utf8'), h.context);
+    h.context.renderScheduledTasks(page);
+    await settle();
+    const [refresh, saveSnapshot, saveImport] = page.querySelectorAll('button');
+    const [snapshot, branch] = page.querySelectorAll('form');
+    assert.equal(page.querySelectorAll('form').length, 2);
+    assert.ok(saveSnapshot.disabled && saveImport.disabled);
+    const [enabled, interval, account] = branch.querySelectorAll('input');
+    enabled.checked = true;
+    account.value = ' worker ';
+    interval.valueAsNumber = 15;
+    branch.oninput();
+    assert.ok(account.required);
+    const [active, minutes] = snapshot.querySelectorAll('input');
+    active.checked = false;
+    minutes.valueAsNumber = 45;
+    snapshot.oninput();
+    await branch.onsubmit({
+        preventDefault() {
+        }
+    });
+    assert.ok(refresh.disabled && saveImport.disabled && !saveSnapshot.disabled);
+    await snapshot.onsubmit({
+        preventDefault() {
+        }
+    });
+    assert.equal(refresh.disabled, false);
+    assert.deepEqual(writes, [
+        ['/api/scheduled-tasks/branch-import', 'PUT', {enabled: true, interval_minutes: 15, username: 'worker'}],
+        ['/api/scheduled-tasks/material-snapshot', 'PUT', {enabled: false, interval_minutes: 45}]
+    ]);
 });

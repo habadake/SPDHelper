@@ -2,11 +2,10 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log"
 	"sync"
-	"time"
 
-	"nimaime/spdhelper/internal/config"
 	"nimaime/spdhelper/internal/materials"
 )
 
@@ -60,42 +59,28 @@ func (c *materialSnapshotCache) reset() {
 	c.mu.Unlock()
 }
 
-func (s *Server) materialRefreshInterval() time.Duration {
-	s.configMu.RLock()
-	defer s.configMu.RUnlock()
-	minutes := s.Config.Server.MaterialRefreshMinutes
-	if minutes == 0 {
-		minutes = config.DefaultMaterialRefreshMinutes
+// Caller holds configMu for the duration of the read.
+func (s *Server) refreshMaterialSnapshot(ctx context.Context, force bool) error {
+	if s.Materials == nil {
+		return errors.New("未配置耗材数据源")
 	}
-	return time.Duration(minutes) * time.Minute
+	_, err := s.materialSnapshots.get(ctx, s.Materials, force)
+	return err
 }
 
-func (s *Server) refreshMaterialSnapshot(ctx context.Context, refresh bool) {
-	s.configMu.RLock()
-	defer s.configMu.RUnlock()
-	if s.Materials == nil || ctx.Err() != nil {
-		return
-	}
-	if _, err := s.materialSnapshots.get(ctx, s.Materials, refresh); err != nil && ctx.Err() == nil {
-		log.Printf("耗材全量快照刷新失败 (%T)", err)
-	}
-}
-
-// RunMaterialSnapshotRefresh loads a full snapshot on startup and refreshes it
-// on the configured schedule until the server context is canceled.
-func (s *Server) RunMaterialSnapshotRefresh(ctx context.Context) {
-	ticker := time.NewTicker(s.materialRefreshInterval())
-	defer ticker.Stop()
-	s.refreshMaterialSnapshot(ctx, false)
-	for {
+// Preloading is independent of periodic jobs and never triggers an import.
+func (s *Server) RunMaterialPreload(ctx context.Context) {
+	for ctx.Err() == nil {
+		s.configMu.RLock()
+		err := s.refreshMaterialSnapshot(ctx, false)
+		s.configMu.RUnlock()
+		if err != nil && ctx.Err() == nil {
+			log.Printf("耗材全量快照预加载失败 (%T)", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			s.refreshMaterialSnapshot(ctx, true)
-		case <-s.materialSchedule:
-			ticker.Reset(s.materialRefreshInterval())
-			s.refreshMaterialSnapshot(ctx, false)
+		case <-s.materialPreload:
 		}
 	}
 }

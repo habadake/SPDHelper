@@ -35,7 +35,7 @@ var publicPaths = [...]string{
 	"/purchase-orders.js",
 	"/pickers.js", "/logistics.js", "/logistics-catalog.js", "/logistics-suppliers.js",
 	"/epc.js", "/consume.js", "/consumption-summary.js", "/stock-classification.js",
-	"/soap.js",
+	"/soap.js", "/scheduled-tasks.js",
 	"/xlsx.full.min.js",
 	"/zxing.min.js",
 	"/zxing_reader.wasm",
@@ -45,7 +45,7 @@ var publicPaths = [...]string{
 	"/material-cache.js",
 	"/materials-page.js",
 	"/material-change.js",
-	"/dept-import.js",
+	"/dept-import.js", "/departments.js",
 	"/favicon.png",
 }
 
@@ -60,7 +60,10 @@ type Server struct {
 	loginSlots          chan struct{}
 	Materials           materials.Repository
 	materialSnapshots   materialSnapshotCache
-	materialSchedule    chan struct{}
+	materialPreload     chan struct{}
+	taskMu              sync.Mutex
+	tasks               map[string]*scheduledTask
+	tasksReady          bool
 	exportSlots         chan struct{}
 	detailIndexes       sync.Map
 	reportProgress      sync.Map
@@ -92,7 +95,17 @@ func NewWithConfigFile(c config.Config, store *session.Store, updater *update.Ma
 func newHandler(c config.Config, store *session.Store, updater *update.Manager, configPath string, rebind Rebind, repository ...materials.Repository) *Server {
 	s := &Server{
 		Updater: updater, Config: c, SPD: &spd.Client{Config: c, Password: store.Password}, Store: store,
-		loginSlots: make(chan struct{}, 4), exportSlots: make(chan struct{}, 1), materialSchedule: make(chan struct{}, 1),
+		loginSlots: make(chan struct{}, 4), exportSlots: make(chan struct{}, 1),
+		materialPreload: make(chan struct{}, 1),
+		tasks: map[string]*scheduledTask{
+			snapshotTask: {ID: snapshotTask, changed: make(chan struct{}, 1)},
+			importTask:   {ID: importTask, changed: make(chan struct{}, 1)},
+		},
+	}
+	if settings, err := loadTasks(c.Server.DataDir, configPath); err != nil {
+		log.Printf("初始化定时任务失败：%v", err)
+	} else {
+		s.configureTasks(settings)
 	}
 	if len(repository) > 0 {
 		s.Materials = repository[0]
@@ -127,6 +140,8 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 		return s.reloadConfig(ctx, c, persist, rebind)
 	}}
 	mux.HandleFunc("GET /api/settings/config", editor.serve)
+	mux.HandleFunc("GET /api/scheduled-tasks", s.scheduledTasks)
+	mux.HandleFunc("PUT /api/scheduled-tasks/{id}", s.scheduledTasks)
 	mux.HandleFunc("GET /api/soap/interfaces", s.soapInterfaces)
 	mux.HandleFunc("POST /api/soap/call", s.soapCall)
 	mux.HandleFunc("POST /api/reports/consumption-summary", s.consumptionSummary)
@@ -177,6 +192,10 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("POST /api/materials/export-local", s.materialExportLocal)
 	mux.HandleFunc("GET /api/materials/layout", s.materialLayout)
 	mux.HandleFunc("PUT /api/materials/layout", s.materialLayout)
+	mux.HandleFunc("GET /api/departments", s.departments)
+	mux.HandleFunc("GET /api/department-staff", s.departmentStaff)
+	mux.HandleFunc("POST /api/department-staff/reset-password", s.departmentStaff)
+	mux.HandleFunc("POST /api/departments", s.departments)
 	mux.HandleFunc("GET /api/dept-import/departments", s.importDepartments)
 	mux.HandleFunc("POST /api/dept-import/jobs", s.startImportJob)
 	mux.HandleFunc("GET /api/dept-import/jobs/{id}", s.getImportJob)

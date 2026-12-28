@@ -347,7 +347,7 @@ func (c *Client) savedPassword(username string) (string, error) {
 	return password, nil
 }
 
-// AccountSession is used only after authenticating an account-scoped mobile token.
+// AccountSession reuses saved credentials for a configured job or authenticated mobile account.
 func (c *Client) AccountSession(ctx context.Context, username string) (*Session, error) {
 	unlock := c.lockAccount(username)
 	defer unlock()

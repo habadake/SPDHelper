@@ -41,10 +41,14 @@ func (s *Server) reloadConfig(ctx context.Context, next config.Config, persist f
 		return result, fmt.Errorf("科室导入任务正在执行，请等任务完成后再保存这些配置")
 	}
 
+	var settings map[string]taskSettings
 	store := s.Store
 	if directoryChanged {
 		var err error
 		store, err = session.New(next.Server.DataDir)
+		if err == nil {
+			settings, err = loadTasks(next.Server.DataDir, "")
+		}
 		if err != nil {
 			return result, fmt.Errorf("无法初始化新数据目录，请检查路径和权限")
 		}
@@ -105,6 +109,9 @@ func (s *Server) reloadConfig(ctx context.Context, next config.Config, persist f
 	if source != nil && imports != nil {
 		imports.Source = source
 	}
+	if directoryChanged {
+		s.configureTasks(settings)
+	}
 	if directoryChanged || spdChanged {
 		s.SPD = &spd.Client{Config: next, Password: store.Password}
 	}
@@ -126,10 +133,8 @@ func (s *Server) reloadConfig(ctx context.Context, next config.Config, persist f
 	result.RefreshData = connectionChanged || next.SPD.BaseURL != current.SPD.BaseURL
 	if result.RefreshData {
 		s.materialSnapshots.reset()
-	}
-	if result.RefreshData || next.Server.MaterialRefreshMinutes != current.Server.MaterialRefreshMinutes {
 		select {
-		case s.materialSchedule <- struct{}{}:
+		case s.materialPreload <- struct{}{}:
 		default:
 		}
 	}

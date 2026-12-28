@@ -279,7 +279,11 @@ func changeCall(ctx context.Context, client *spd.Client, login *spd.Session, pat
 }
 
 func changeConfigs(ctx context.Context, client *spd.Client, login *spd.Session) (map[string]string, error) {
-	obj, err := client.DoJSON(ctx, login, "GET", "/platformService/sys/config/branchConfigsByComId/"+deptimport.CorpID, nil)
+	return branchConfigs(ctx, client, login, deptimport.CorpID)
+}
+
+func branchConfigs(ctx context.Context, client *spd.Client, login *spd.Session, corpID string) (map[string]string, error) {
+	obj, err := client.DoJSON(ctx, login, "GET", "/platformService/sys/config/branchConfigsByComId/"+corpID, nil)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,152 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"nimaime/spdhelper/internal/config"
+	"nimaime/spdhelper/internal/materials"
+	"nimaime/spdhelper/internal/session"
+	"nimaime/spdhelper/internal/spd"
+)
+
+func TestTaskMigration(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	legacy := []byte(`{"server":{"material_refresh_minutes":45,"branch_import_username":" worker ","other":true},"custom":42}`)
+	for i := 0; i < 2; i++ {
+		if err := os.WriteFile(path, legacy, 0600); err != nil {
+			t.Fatal(err)
+		}
+		tasks, err := loadTasks(dir, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tasks[snapshotTask] != (taskSettings{Enabled: true, Minutes: 45}) {
+			t.Fatal(tasks)
+		}
+		want := taskSettings{Enabled: true, Minutes: 45, Username: "worker"}
+		if i == 1 {
+			want = taskSettings{Minutes: 60}
+		}
+		if tasks[importTask] != want {
+			t.Fatal(tasks)
+		}
+		b, err := os.ReadFile(path)
+		var doc struct {
+			Server struct{ Other bool }
+			Custom int
+		}
+		if err != nil || json.Unmarshal(b, &doc) != nil || !doc.Server.Other || doc.Custom != 42 || hasLegacyTasks(b) {
+			t.Fatalf("migration lost data or retained old fields: %s", b)
+		}
+		if err := saveTask(dir, importTask, taskSettings{Minutes: 60}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestScheduledTaskSettings(t *testing.T) {
+	var officer atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/getUserRoleId") && officer.Load() {
+			fmt.Fprint(w, `{"code":0,"data":["role-000358"]}`)
+			return
+		}
+		fmt.Fprint(w, `{"code":0,"data":[]}`)
+	}))
+	defer upstream.Close()
+	var c config.Config
+	c.Server.DataDir = t.TempDir()
+	c.Server.SessionHours = 1
+	c.SPD.TimeoutSeconds = 2
+	c.SPD.BaseURL = upstream.URL
+	c.SPD.ValidatePath = "/validate"
+	c.SPD.ValidateMethod = "POST"
+	store, err := session.New(c.Server.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.Create(&spd.Session{Username: "operator", Tag: "token", LoginResult: json.RawMessage(`{"data":{"userId":"operator"}}`), ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(c, store).(*Server)
+	request := func(method, suffix, body string, want int) string {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/scheduled-tasks"+suffix, strings.NewReader(body))
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: id})
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: %d %s", method, suffix, w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	const enable = `{"enabled":true,"interval_minutes":7,"username":" worker "}`
+	request("GET", "", "", 403)
+	request("PUT", "/branch-import", enable, 403)
+	officer.Store(true)
+	var rows []scheduledTask
+	if err := json.Unmarshal([]byte(request("GET", "", "", 200)), &rows); err != nil || len(rows) != 2 || !rows[0].Enabled || rows[1].Enabled || rows[0].Minutes != 30 || rows[1].Minutes != 30 {
+		t.Fatal(rows, err)
+	}
+	request("PUT", "/unknown", enable, 404)
+	request("PUT", "/material-snapshot", enable, 400)
+	for _, body := range []string{`{"enabled":true,"interval_minutes":1}`, `{"enabled":false,"interval_minutes":0}`, `{"enabled":false,"interval_minutes":153722868}`, `{"interval_minutes":10}`} {
+		request("PUT", "/branch-import", body, 400)
+	}
+	next := s.tasks[snapshotTask].Next
+	request("PUT", "/branch-import", enable, 200)
+	if s.tasks[snapshotTask].Next != next || time.Until(s.tasks[importTask].Next).Round(time.Minute) != 7*time.Minute {
+		t.Fatal("unexpected reschedule")
+	}
+	request("PUT", "/material-snapshot", `{"enabled":false,"interval_minutes":12}`, 200)
+	s = New(c, store).(*Server)
+	if !s.tasks[snapshotTask].Next.IsZero() || s.tasks[snapshotTask].Minutes != 12 || s.tasks[importTask].taskSettings != (taskSettings{Enabled: true, Minutes: 7, Username: "worker"}) {
+		t.Fatal("settings not persisted")
+	}
+}
+
+func TestDisableTaskDuringRun(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	started, finish, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	s := &Server{Materials: snapshotRepository{load: func(ctx context.Context, _ materials.Filter) (materials.Result, error) {
+		close(started)
+		select {
+		case <-finish:
+		case <-ctx.Done():
+		}
+		return materials.Result{}, nil
+	}}}
+	job := &scheduledTask{ID: snapshotTask, changed: make(chan struct{}, 1)}
+	go func() { defer close(done); s.runTaskLoop(ctx, job) }()
+	s.taskMu.Lock()
+	job.reset(taskSettings{Enabled: true, Minutes: 1})
+	job.Next = time.Now()
+	s.taskMu.Unlock()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("schedule not activated")
+	}
+	s.taskMu.Lock()
+	job.reset(taskSettings{Minutes: 1})
+	s.taskMu.Unlock()
+	close(finish)
+	cancel()
+	<-done
+	if job.Running || !job.Next.IsZero() || job.Result != "刷新成功" {
+		t.Fatal(job)
+	}
+}
