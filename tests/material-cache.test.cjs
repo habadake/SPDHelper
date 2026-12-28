@@ -4,6 +4,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const data=require('../web/material-cache.js');
+const xlsx = require('../web/xlsx.full.min.js');
 function row(id,enabled='是',purchase='是',temporary='否',name='导管'){
  const value=Array(26).fill('');Object.assign(value,{0:String(id),2:'00123',3:enabled,4:'否',5:purchase,6:temporary,7:name,8:'0.5mm',15:'同名供方',16:'厂家',17:'证001'});return value;
 }
@@ -51,18 +52,63 @@ test('material type filter preserves other cached types during refresh',()=>{
  const merged=data.merge(all,dataset([rows[1]]),{pur_mode:'20'});assert.equal(merged.rows.length,4);
 });
 
+function matchWorkbook(bookType, rows) {
+    const book = xlsx.utils.book_new();
+    xlsx.utils.book_append_sheet(book, xlsx.utils.aoa_to_sheet([['名称'], ['导管']]), '说明');
+    xlsx.utils.book_append_sheet(book, xlsx.utils.aoa_to_sheet(rows), '物资');
+    return xlsx.write(book, {type: 'array', bookType});
+}
+
+test('Excel matching reads xls and xlsx, deduplicates IDs and preserves long text IDs', () => {
+    for (const bookType of ['biff8', 'xlsx']) {
+        const bytes = matchWorkbook(bookType, [['耗材导出清单'], ['备注', ' 物资ID '], ['', 2], ['', '0002'], ['', '9223372036854775807'], ['', '无效'], ['', '9223372036854775808'], ['', 2.5]]);
+        const match = data.readMatchIDs(bytes, xlsx);
+        assert.deepEqual([...match.ids], ['2', '9223372036854775807']);
+        assert.equal(match.invalidCells, 3);
+        const all = dataset([row(1), row(2, '否'), row(2), row(20)]);
+        assert.deepEqual(data.matchIndexes(all, match.ids), {indexes: [1, 2], unmatched: 1});
+    }
+    assert.throws(() => data.readMatchIDs(matchWorkbook('xlsx', [['名称'], ['导管']]), xlsx), /物资ID/);
+    assert.throws(() => data.readMatchIDs(matchWorkbook('xlsx', [['物资ID'], ['非法']]), xlsx), /没有有效/);
+});
+
 class Element{
  classList={
   add:(...names)=>{this.className=[this.className,...names].filter(Boolean).join(' ');},
   toggle:(name,enabled)=>{const classes=new Set(this.className.split(' '));if(enabled)classes.add(name);else classes.delete(name);this.className=[...classes].join(' ');}
  };
- constructor(tag){this.tagName=tag;this.children=[];this.parent=null;this.listeners={};this.name='';this.disabled=false;this.textContent='';this.style={setProperty(key,value){this[key]=value;}};}
+
+    constructor(tag) {
+        this.tagName = tag;
+        this.children = [];
+        this.parent = null;
+        this.listeners = {};
+        this.attributes = new Map();
+        this.name = '';
+        this.disabled = false;
+        this.textContent = '';
+        this.style = {
+            setProperty(key, value) {
+                this[key] = value;
+            }
+        };
+    }
  get isConnected(){return !!this.root||!!this.parent?.isConnected;}
+
+    get firstElementChild() {
+        return this.children[0] ?? null;
+    }
  append(...nodes){for(const node of nodes){node.parent=this;this.children.push(node);}}
  prepend(...nodes){for(const node of nodes)node.parent=this;this.children.unshift(...nodes);}
  replaceChildren(...nodes){for(const node of this.children)node.parent=null;this.children=[];this.append(...nodes);}
- setAttribute(){}
- removeAttribute(){}
+
+    setAttribute(name, value) {
+        this.attributes.set(name, String(value));
+    }
+
+    removeAttribute(name) {
+        this.attributes.delete(name);
+    }
  select(){}
  focus(){for(const fn of this.listeners.focus||[])fn();}
  scrollIntoView(){}
@@ -111,6 +157,34 @@ test('a valid account-local cache avoids snapshot database requests on revisit',
  const h=pageHarness({...dataset([row(1),row(2,'否')]),complete:true});await settle();
  assert.equal(h.requests.filter(url=>url.includes('/snapshot')).length,0);assert.equal(h.state().indexes.length,1);
  vm.runInContext('resetMaterials()',h.context);assert.equal(h.state().data,null);assert.equal(h.state().indexes.length,0);
+});
+test('match button loads the server snapshot, shows disabled materials and can clear the match', async () => {
+    const h = pageHarness({...dataset([row(1)]), complete: true});
+    await settle();
+    const button = text => h.content.querySelectorAll('button').find(el => el.textContent === text);
+    const match = button('匹配表格'), input = h.content.querySelectorAll('input').find(el => el.type === 'file');
+    assert.equal(match.parent.children[match.parent.children.indexOf(match) + 1], button('清空选择'));
+    assert.equal(input.accept, '.xlsx,.xls');
+    let opened = false;
+    input.click = () => {
+        opened = true;
+    };
+    match.onclick();
+    assert.ok(opened);
+    h.context.XLSX = xlsx;
+    input.files = [{name: '耗材.xls', arrayBuffer: async () => matchWorkbook('biff8', [['物资ID'], ['0002'], ['20']])}];
+    await input.onchange();
+    assert.equal(h.requests.filter(url => url === '/api/materials/snapshot').length, 1);
+    assert.deepEqual(Array.from(h.state().indexes, i => h.state().data.rows[i][0]), ['2']);
+    assert.match(h.content.querySelectorAll('span').find(el => el.className === 'result-summary').textContent, /未匹配 1 个 ID/);
+    button('导出耗材目录').onclick();
+    await h.content.querySelectorAll('dialog')[0].querySelectorAll('button').find(el => el.textContent === '确定').onclick();
+    assert.equal(h.exports[0].body.rows[0][0], '2');
+    button('清除匹配').onclick();
+    assert.equal(h.state().match, null);
+    assert.equal(h.state().indexes.length, 3);
+    await button('全量刷新').onclick();
+    assert.equal(h.requests.at(-1), '/api/materials/snapshot?refresh=1');
 });
 test('supplier combobox narrows locally, selects IDs, handles no matches and clears selection',async()=>{
  const suppliers=[{id:'a',name:'华润医疗'},{id:'b',name:'龙飞医疗'},{id:'c',name:'龙飞药械'}];
@@ -172,10 +246,13 @@ test('reload restores material filters, page size, page and selection from the s
  assert.equal(reopened.state().draft.keyword,'导管');assert.equal(reopened.state().draft.page_size,'20');assert.equal(reopened.state().page,2);
  assert.equal(reopened.state().selected.size,20);assert.equal(reopened.requests.filter(url=>url.includes('/snapshot')).length,0);
 });
-test('workspace pins the overview before restored tabs and returns to it after closing other tabs',async()=>{
+test('workspace restores tabs and tab bar visibility, with the overview pinned', async () => {
  const cookies=new Map();
  function workspace(){
   const elements=new Map(),document={getElementById(id){if(!elements.has(id))elements.set(id,new Element('div'));return elements.get(id);},createElement:tag=>new Element(tag),addEventListener(){},get cookie(){return [...cookies].map(([key,value])=>key+'='+value).join('; ');},set cookie(value){const entry=value.split(';')[0],separator=entry.indexOf('=');cookies.set(entry.slice(0,separator),entry.slice(separator+1));}};
+     const tabbar = document.getElementById('tabbar'), toggle = document.getElementById('tabbar-toggle');
+     tabbar.querySelector = () => tabbar.children.find(tab => tab.className === 'page-tab active');
+     toggle.append(new Element('span'));
   const context=vm.createContext({document,MaterialData:require('../web/material-cache.js'),sessionStorage:{getItem(){return null;},setItem(){},removeItem(){}},AbortController,setTimeout:()=>0,clearTimeout(){},setInterval(){},fetch:async url=>({ok:true,json:async()=>url==='/api/favorites'?['overview']:({username:'alice'})})});
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/materials-page.js'),'utf8'),context);
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/app.js'),'utf8'),context);
@@ -191,7 +268,22 @@ test('workspace pins the overview before restored tabs and returns to it after c
  const reopened=workspace();await settle();
  assert.equal(vm.runInContext('JSON.stringify([...openTabs.keys()])',reopened),'["overview","stop","dept"]');
  assert.equal(vm.runInContext('activeItem',reopened),'dept');
- vm.runInContext("closePage('dept');closePage('stop');",reopened);
+    const state = context => Array.from(vm.runInContext("[$('tabbar').hidden, $('tabbar-toggle').attributes.get('aria-expanded'), $('tabbar-toggle').firstElementChild.textContent]", context));
+    const toggle = context => vm.runInContext("$('tabbar-toggle').listeners.click[0]()", context);
+    assert.deepEqual(state(reopened), [false, 'true', '↑']);
+    const activePanel = vm.runInContext("openTabs.get('dept').panel", reopened);
+    toggle(reopened);
+    assert.deepEqual(state(reopened), [true, 'false', '↓']);
+    assert.equal(activePanel.hidden, false);
+    vm.runInContext("openPage(2,'stop')", reopened);
+    assert.deepEqual(state(reopened), [true, 'false', '↓']);
+    const collapsed = workspace();
+    await settle();
+    assert.deepEqual(state(collapsed), [true, 'false', '↓']);
+    assert.equal(vm.runInContext('activeItem', collapsed), 'stop');
+    toggle(collapsed);
+    assert.deepEqual(state(collapsed), [false, 'true', '↑']);
+    vm.runInContext("closePage('dept');closePage('stop');", collapsed);
  const onlyOverview=workspace();await settle();assert.equal(vm.runInContext('openTabs.size',onlyOverview),1);assert.equal(vm.runInContext('activeItem',onlyOverview),'overview');
 });
 test('column sorting and visibility/order/width persist, export options are mutually exclusive',async()=>{
@@ -692,4 +784,36 @@ test('后勤导入保留 Excel 行号、文本规格和零价格，只提供末�
     const leaves = context.catalogLeaves([{id: 'p', name: '办公'}, {id: 'k', name: '纸张', parent: 'p'}]);
     assert.equal(leaves.length, 1);
     assert.equal(leaves[0].label, '办公 / 纸张');
+});
+
+test('在途单仅提交勾选行的完整物资 ID，处理后刷新并清空选择', async () => {
+    const h = pageHarness({...dataset([row(1)]), complete: true});
+    await settle();
+    const item = {billId: 'A', explain: '请购在途', hosGoodsId: 'h00a2|hosGood-00123'};
+    const sent = [];
+    let reads = 0;
+    h.context.api = async (path, opts) => {
+        if (path === '/api/table-layout/change-transit') return null;
+        if (path === '/api/change-bills/C/transit') return ++reads === 1 ? [item, {...item, billId: 'B'}] : [];
+        assert.equal(path, '/api/change-bills/C/transit-close');
+        sent.push(JSON.parse(opts.body));
+        return [{...item, status: '成功', message: '请购明细已关闭'}];
+    };
+    await h.context.showChangeBill({id: 'C'}, {transit: true});
+    const dialog = h.content.querySelectorAll('dialog').at(-1);
+    const buttons = dialog.querySelectorAll('button');
+    const button = buttons.find(b => b.textContent === '关闭在途单');
+    assert.equal(buttons[buttons.indexOf(button) + 1].textContent, '字段设置');
+    assert.equal(button.disabled, true);
+    const first = dialog.querySelectorAll('tbody')[0].children[0];
+    assert.ok(first.querySelectorAll('td').some(td => td.textContent === '00123'));
+    const check = first.querySelectorAll('input')[0];
+    check.checked = true;
+    check.onchange();
+    assert.equal(button.disabled, false);
+    await button.onclick();
+    assert.deepEqual(sent, [{rows: [item]}]);
+    assert.equal(reads, 2);
+    assert.equal(button.disabled, true);
+    assert.match(dialog.querySelectorAll('summary')[0].textContent, /成功 1/);
 });

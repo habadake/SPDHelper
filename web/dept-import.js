@@ -31,7 +31,7 @@
     const {picker,chosen}=departments;
     // 原版科室管理 deptKind 字典：0 临床，1 设备，2 供应室，3 检验，4 医技，5 行政。
     const presets=el('div','dept-import-presets');
-    const categoryButtons=[['临床科室',['0']],['行政科室',['5']],['医技科室',['1','2','3','4']]].map(([name,kinds])=>{
+      const categoryButtons = [['临床科室', ['0']], ['医技科室', ['1', '2', '3', '4']], ['行政科室', ['5']]].map(([name, kinds]) => {
       const button=el('button','secondary','批量选择'+name);button.type='button';button.disabled=true;
       const ids=()=> (options||[]).filter(department=>kinds.includes(department.dept_kind)).map(department=>department.id);
       button.onclick=()=>{
@@ -45,7 +45,7 @@
     size.name='package-size';consume.name='package-consume';allow.type=overwrite.type='checkbox';
     for(const [select,label,choices] of [[size,'低值单元包',[['','请选择'],['min','最小包'],['max','最大包']]],[consume,'消耗方式',[['10','自动消耗'],['20','手动消耗']]]]){const wrapper=el('label','filter-field');wrapper.append(el('span','',label));for(const [value,text] of choices){const option=el('option','',text);option.value=value;select.append(option);}wrapper.append(select);packagePanel.append(wrapper);}
     size.value='';consume.value='10';for(const [input,label] of [[allow,'允许设非常备包'],[overwrite,'是否覆盖原单元包设置']]){const wrapper=el('label','selection-toggle');wrapper.append(input,el('span','',label));packagePanel.append(wrapper);}
-    packagePanel.append(el('span','muted','单元包设置作用于产品已维护的全部启用科室（排除SPD运营中心）。'));
+      packagePanel.append(el('span', 'muted', '仅为本次选中科室的启用产品设置单元包（排除 SPD 运营中心）。'));
     const error=el('p','error'),progressArea=el('div','dept-progress-area'),progress=el('progress','dept-import-progress'),phase=el('p','dept-import-phase'),progressLabel=el('span','muted'),retry=el('button','secondary','重新获取进度');error.setAttribute('role','alert');error.hidden=true;progress.max=100;progress.value=0;retry.type='button';retry.hidden=true;progressArea.hidden=true;progressArea.append(phase,progress,progressLabel,retry);
     const resultArea=el('div','dept-import-results'),footer=el('div','dept-import-footer'),confirm=el('button','','确定导入');confirm.type='button';footer.append(el('span','muted','逐科室处理；货位或请购关系不完整的科室会报告失败原因。'),confirm);
     dialog.append(heading,intro,target,picker,presets,packagePanel,error,progressArea,resultArea,footer);document.body.append(dialog);dialog.showModal();

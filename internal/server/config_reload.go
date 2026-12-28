@@ -124,6 +124,15 @@ func (s *Server) reloadConfig(ctx context.Context, next config.Config, persist f
 	}
 	committed = true
 	result.RefreshData = connectionChanged || next.SPD.BaseURL != current.SPD.BaseURL
+	if result.RefreshData {
+		s.materialSnapshots.reset()
+	}
+	if result.RefreshData || next.Server.MaterialRefreshMinutes != current.Server.MaterialRefreshMinutes {
+		select {
+		case s.materialSchedule <- struct{}{}:
+		default:
+		}
+	}
 	result.RefreshPage = directoryChanged || next.SPD.AppCode != current.SPD.AppCode ||
 		next.SPD.BaseURL != current.SPD.BaseURL || next.Server.CookieSecure != current.Server.CookieSecure ||
 		next.SupplierAccount != current.SupplierAccount

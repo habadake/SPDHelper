@@ -3,13 +3,19 @@
 (function (root) {
   const defaults = () => ({ page_size: '50', enabled: 'yes', purchasable: '' });
   const normalizeID = value => String(value).replace(/^0+(?=\d)/, '');
+
+    function validID(value) {
+        if (!/^\d+$/.test(value)) return false;
+        const id = normalizeID(value);
+        return id.length < 19 || (id.length === 19 && id <= '9223372036854775807');
+    }
   const fold = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase();
   const textFields = [['name', 7], ['specification', 8], ['manufacturer', 16], ['certificate', 17], ['tender_code', 2]];
   const flagFields = [['enabled', 3], ['volume', 4], ['purchasable', 5], ['temporary', 6]];
   const materialTypes = {'10': '低值', '20': '高值', '60': '试剂'};
   function predicate(filters) {
     const id = String(filters.spd_id || '').trim();
-    if (id && (!/^\d+$/.test(id) || normalizeID(id).length > 19 || (normalizeID(id).length === 19 && normalizeID(id) > '9223372036854775807'))) throw new Error('SPD ID 只能填写有效范围内的数字');
+      if (id && !validID(id)) throw new Error('SPD ID 只能填写有效范围内的数字');
     const texts = textFields.map(([field, index]) => [fold(String(filters[field] || '').trim()), index]);
     const flags = flagFields.filter(([field]) => filters[field]);
     const word = fold(String(filters.keyword || '').trim());
@@ -30,6 +36,47 @@
     for (let i = 0; i < data.rows.length; i++)if (test(data.rows[i], data.supplier_ids[i])) result.push(i);
     return result;
   }
+
+    function readMatchIDs(bytes, spreadsheet) {
+        let book;
+        try {
+            book = spreadsheet.read(bytes, {type: 'array'});
+        } catch {
+            throw new Error('无法读取 Excel 文件，请检查文件格式');
+        }
+        const ids = new Set();
+        const isIDHeading = value => String(value ?? '').trim() === '物资ID';
+        let hasColumn = false, invalidCells = 0;
+        for (const name of book.SheetNames) {
+            const rows = spreadsheet.utils.sheet_to_json(book.Sheets[name], {header: 1, raw: true, blankrows: false});
+            const header = rows.findIndex(row => row.some(isIDHeading));
+            if (header < 0) continue;
+            hasColumn = true;
+            const column = rows[header].findIndex(isIDHeading);
+            for (let i = header + 1; i < rows.length; i++) {
+                const value = rows[i][column];
+                const text = String(value ?? '').trim();
+                if (!text) continue;
+                if (validID(text) && (typeof value !== 'number' || Number.isSafeInteger(value))) ids.add(normalizeID(text));
+                else invalidCells++;
+            }
+        }
+        if (!hasColumn) throw new Error('请在 Excel 表头中填写“物资ID”列');
+        if (!ids.size) throw new Error('“物资ID”列没有有效的数字 ID');
+        return {ids, invalidCells};
+    }
+
+    function matchIndexes(data, ids) {
+        const indexes = [], matchedIDs = new Set();
+        data.rows.forEach((row, index) => {
+            const id = normalizeID(row[0]);
+            if (ids.has(id)) {
+                indexes.push(index);
+                matchedIDs.add(id);
+            }
+        });
+        return {indexes, unmatched: ids.size - matchedIDs.size};
+    }
   function defaultLayout() {
     return {order:Array.from({length:26},(_,i)=>i),hidden:[],widths:{},sort:-1,direction:''};
   }
@@ -93,7 +140,27 @@
     }); } finally { db.close(); }
   }
   function normalizeCodes(data) { for (const row of data.rows) { row[1] = row[1].toUpperCase(); row[24] = row[24].toUpperCase(); } return data; }
-  const api = { normalizeCodes, defaults, indexes, predicate, valid, merge, hasFilters, defaultLayout, normalizeLayout, sortedIndexes, visibleColumns, statusColumn, tableColumns, load: account => storage(account, null, false), save: (account, value) => storage(account, value, true), invalidate: account => storage(account, null, true) };
+
+    const api = {
+        normalizeCodes,
+        defaults,
+        indexes,
+        readMatchIDs,
+        matchIndexes,
+        predicate,
+        valid,
+        merge,
+        hasFilters,
+        defaultLayout,
+        normalizeLayout,
+        sortedIndexes,
+        visibleColumns,
+        statusColumn,
+        tableColumns,
+        load: account => storage(account, null, false),
+        save: (account, value) => storage(account, value, true),
+        invalidate: account => storage(account, null, true)
+    };
   root.MaterialData = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(globalThis);

@@ -48,5 +48,4 @@ FROM (
     WHERE NOT EXISTS (SELECT 1 FROM hos_kindcode child WHERE child.p_id = hkc.id)
 ) items
 GROUP BY items.prov_id, items.prov_name, items.kind_name, items.sort
-ORDER BY CONVERT(REPLACE(REPLACE(REPLACE(REPLACE(prov_name, '（', ''), '）', ''), '(', ''), ')', '') USING gbk)
-         COLLATE gbk_chinese_ci ASC, prov_name ASC, items.sort ASC, kind_order ASC
+ORDER BY prov_name ASC, items.sort ASC, kind_order ASC

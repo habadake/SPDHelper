@@ -5,6 +5,7 @@ const configGroups = [
     ['listen', '监听地址', 'text', '填写主机和端口，例如 :8080 表示在所有网卡监听。', ':8080'],
     ['data_dir', '本地数据目录', 'text', '存放加密会话、密钥和任务记录。相对路径以配置文件所在目录为准。切换目录后可能需要重新登录。', 'data'],
     ['session_hours', '会话有效期（小时）', 'number', '适用于此后新登录的会话，可填 1–8760。', 168, 1, 8760],
+      ['material_refresh_minutes', '耗材全量刷新间隔（分钟）', 'number', '服务端更新耗材全量快照的间隔。留空使用 30 分钟。', 30, 1, 153722867],
     ['cookie_secure', '仅通过 HTTPS 发送登录 Cookie', 'checkbox', '用于新签发的登录 Cookie。通过 HTTPS 部署时启用，普通 HTTP 内网部署请关闭。']
   ]],
   ['spd', 'SPD 原站', [

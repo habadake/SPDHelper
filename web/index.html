@@ -70,7 +70,11 @@
         </div>
       </aside>
       <main>
-        <div class="breadcrumb">当前位置 <span>/</span> <span id="breadcrumb"></span></div>
+          <div class="breadcrumb">
+              <span class="breadcrumb-label">当前位置</span><span>/</span><span id="breadcrumb"></span>
+              <button aria-controls="tabbar" aria-expanded="true" aria-label="收起标签栏" id="tabbar-toggle"
+                      title="收起标签栏" type="button"><span aria-hidden="true">↑</span></button>
+          </div>
         <div id="session-warning" class="session-warning" role="alert" hidden></div>
         <div id="tabbar" class="tabbar" aria-label="已打开的功能页"></div>
         <div id="page-content" class="page"></div>

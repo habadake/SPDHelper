@@ -16,9 +16,38 @@ function restoreMaterialPreferences(){
   materialState.draft=draft;materialState.page=Number.isSafeInteger(saved.page)&&saved.page>0?saved.page:1;
 }
 function saveMaterialPreferences(){writePreference('materials',{draft:materialState.draft,page:materialState.page});}
-const materialState={draft:MaterialData.defaults(),data:null,indexes:[],page:1,busy:false,exporting:false,error:'',note:'',epoch:0,refresh:null,suppliers:null,supplierPromise:null,account:null,initializing:null,selected:new Set(),selectionScope:null,selectionRefresh:null,layout:MaterialData.defaultLayout(),layoutReady:false,layoutPromise:null,layoutSave:Promise.resolve(),layoutError:''};
+
+const materialState = {
+    draft: MaterialData.defaults(),
+    data: null,
+    indexes: [],
+    page: 1,
+    busy: false,
+    exporting: false,
+    error: '',
+    note: '',
+    match: null,
+    epoch: 0,
+    refresh: null,
+    suppliers: null,
+    supplierPromise: null,
+    account: null,
+    initializing: null,
+    selected: new Set(),
+    selectionScope: null,
+    selectionRefresh: null,
+    layout: MaterialData.defaultLayout(),
+    layoutReady: false,
+    layoutPromise: null,
+    layoutSave: Promise.resolve(),
+    layoutError: ''
+};
 function materialPageIndexes(){const size=Number(materialState.draft.page_size||50);return materialState.indexes.slice((materialState.page-1)*size,materialState.page*size);}
-function materialSelectionVersion(){const data=materialState.data;return data?.fetched_at?JSON.stringify([data.fetched_at,data.refreshed_at||null,data.rows.length,materialState.selectionScope]):null;}
+
+function materialSelectionVersion() {
+    const data = materialState.data;
+    return data?.fetched_at && !materialState.match ? JSON.stringify([data.fetched_at, data.refreshed_at || null, data.rows.length, materialState.selectionScope]) : null;
+}
 function saveMaterialSelection(){
   const key=preferenceKey('material_selection');if(!key)return;
   try{const version=materialSelectionVersion();if(version&&materialState.selected.size)globalThis.sessionStorage?.setItem(key,JSON.stringify({version,indexes:[...materialState.selected]}));else globalThis.sessionStorage?.removeItem(key);}catch{}
@@ -39,7 +68,30 @@ globalThis.MaterialSelection=Object.freeze({
 function resetMaterials(){
   globalThis.DepartmentImport?.reset();
   materialState.epoch++;
-  Object.assign(materialState,{draft:MaterialData.defaults(),data:null,indexes:[],page:1,busy:false,exporting:false,error:'',note:'',refresh:null,suppliers:null,supplierPromise:null,account:null,initializing:null,selected:new Set(),selectionScope:null,selectionRefresh:null,layout:MaterialData.defaultLayout(),layoutReady:false,layoutPromise:null,layoutSave:Promise.resolve(),layoutError:''});
+    Object.assign(materialState, {
+        draft: MaterialData.defaults(),
+        data: null,
+        indexes: [],
+        page: 1,
+        busy: false,
+        exporting: false,
+        error: '',
+        note: '',
+        match: null,
+        refresh: null,
+        suppliers: null,
+        supplierPromise: null,
+        account: null,
+        initializing: null,
+        selected: new Set(),
+        selectionScope: null,
+        selectionRefresh: null,
+        layout: MaterialData.defaultLayout(),
+        layoutReady: false,
+        layoutPromise: null,
+        layoutSave: Promise.resolve(),
+        layoutError: ''
+    });
 }
 function createFilterLock(panel,cookieName){
   const label=el('label','selection-toggle filter-lock'),checkbox=el('input','selection-checkbox');
@@ -67,7 +119,7 @@ function renderMaterials(content){
   }
   const supplier=createSupplierPicker({
     initial:state.draft.supplier_id,
-    onChange:()=>{state.draft=readFilters();applyLocal();},
+      onChange: applyFilters,
     async load(){
       if(state.suppliers)return state.suppliers;
       const epoch=state.epoch;
@@ -87,15 +139,66 @@ function renderMaterials(content){
     for(const [value,text] of choices){const option=el('option','',text);option.value=value;select.append(option);}select.value=state.draft[name]||'';
     const title=el('label','',label);title.htmlFor=select.id;group.append(title,select);statusFilters.append(group);
   }
-  form.append(statusFilters,el('span','muted filter-hint','条件立即本地筛选；刷新时才访问数据库'));panel.append(form);root.append(panel);
+    form.append(statusFilters, el('span', 'muted filter-hint', '条件即时本地筛选'));
+    panel.append(form);
+    root.append(panel);
   const message=el('div','material-message');message.setAttribute('role','status');
-  const results=el('section','panel material-results'),summary=el('span','result-summary','查询结果'),exportButton=el('button','export-button','导出耗材目录');exportButton.type='button';
+    const results = el('section', 'panel material-results'), summary = el('span', 'result-summary', '查询结果'),
+        exportButton = el('button', 'export-button', '导出耗材目录');
+    exportButton.type = 'button';
+    summary.setAttribute('role', 'status');
   const selectionBar=el('div','material-selection-bar'),pageSelect=el('input','selection-checkbox'),allSelect=el('input','selection-checkbox'),selectedLabel=el('span','selection-summary'),clearSelection=el('button','secondary','清空选择');
+    const matchButton = el('button', 'secondary', '匹配表格'), clearMatch = el('button', 'secondary', '清除匹配'),
+        matchFile = el('input');
+    matchButton.type = clearMatch.type = 'button';
+    matchFile.type = 'file';
+    matchFile.accept = '.xlsx,.xls';
+    matchFile.hidden = true;
+    matchButton.onclick = () => matchFile.click();
+    clearMatch.onclick = () => {
+        state.match = null;
+        state.selected.clear();
+        applyLocal();
+    };
+    matchFile.onchange = async () => {
+        const file = matchFile.files[0];
+        matchFile.value = '';
+        if (!file || state.busy) return;
+        const epoch = state.epoch;
+        state.busy = true;
+        state.error = '';
+        notify();
+        try {
+            if (!/\.xlsx?$/i.test(file.name)) throw new Error('请选择 .xlsx 或 .xls 格式的 Excel 文件');
+            const bytes = await file.arrayBuffer();
+            if (epoch !== state.epoch) return;
+            const match = MaterialData.readMatchIDs(bytes, XLSX);
+            const fresh = await api('/api/materials/snapshot');
+            if (epoch !== state.epoch) return;
+            if (!MaterialData.valid(fresh)) throw new Error('耗材数据不完整，请重试');
+            state.data = MaterialData.normalizeCodes({...fresh, complete: true});
+            state.match = match;
+            state.selected.clear();
+            state.note = '';
+            await saveCache(state.account, epoch);
+        } catch (error) {
+            if (epoch !== state.epoch) return;
+            if (error.status === 401) showLogin(error.message);
+            else state.error = error.message;
+        } finally {
+            if (epoch === state.epoch) {
+                state.busy = false;
+                if (!state.error) applyLocal(); else notify();
+            }
+        }
+    };
   pageSelect.type=allSelect.type='checkbox';pageSelect.id='select-material-page';allSelect.id='select-material-all';clearSelection.type='button';selectedLabel.setAttribute('aria-live','polite');
   for(const [checkbox,text] of [[pageSelect,'单页全选'],[allSelect,'全表全选']]){const label=el('label','selection-toggle');label.append(checkbox,el('span','',text));selectionBar.append(label);}
   const importDepartments=el('button','dept-import-button','批量导入科室');importDepartments.type='button';importDepartments.onclick=()=>{if(!importDepartments.disabled)globalThis.DepartmentImport?.open(MaterialSelection.getSelectedRows());};
   const layoutButton=el('button','secondary','字段设置'),layoutStatus=el('span','error-message');layoutButton.type='button';layoutStatus.setAttribute('role','status');
-  allSelect.title='选择当前筛选结果的全部记录（跨页）';selectionBar.append(selectedLabel,clearSelection,summary,el("span","layout-toolbar-spacer"),importDepartments,layoutButton,exportButton,layoutStatus);results.append(selectionBar);
+    allSelect.title = '选择当前筛选结果的全部记录（跨页）';
+    selectionBar.append(selectedLabel, matchFile, matchButton, clearSelection, clearMatch, summary, el("span", "layout-toolbar-spacer"), importDepartments, layoutButton, exportButton, layoutStatus);
+    results.append(selectionBar);
   const tableArea=el('div','material-table-area');tableArea.tabIndex=0;tableArea.setAttribute('aria-label','耗材查询结果，可左右滚动查看全部字段');results.append(tableArea);
   const pager=new TablePagination({mode:'local',pageSize:Number(state.draft.page_size||50),onChange:(page,size)=>{state.page=page;state.draft.page_size=String(size);notify();}});
   const pageSize=pager.pageSize,cacheLabel=el('span');pager.info.replaceChildren(cacheLabel,message);
@@ -249,20 +352,40 @@ function renderMaterials(content){
     state.error='';if(resetPage)state.page=1;
     const scope=JSON.stringify(Object.entries(state.draft).filter(([key,value])=>!['page','page_size'].includes(key)&&String(value).trim()!=='').sort(([a],[b])=>a.localeCompare(b)));
     if(scope!==state.selectionScope){state.selected.clear();state.selectionScope=scope;}
-    try{state.indexes=state.data?MaterialData.sortedIndexes(state.data,MaterialData.indexes(state.data,state.draft),state.layout):[];}catch(e){state.indexes=[];state.error=e.message;}
+      try {
+          let indexes = [];
+          if (state.data && state.match) {
+              const match = MaterialData.matchIndexes(state.data, state.match.ids);
+              indexes = match.indexes;
+              state.match.unmatched = match.unmatched;
+          } else if (state.data) indexes = MaterialData.indexes(state.data, state.draft);
+          state.indexes = state.data ? MaterialData.sortedIndexes(state.data, indexes, state.layout) : [];
+      } catch (e) {
+          state.indexes = [];
+          state.error = e.message;
+      }
     if(restoreSelection)restoreMaterialSelection();
     if(state.data)saveMaterialSelection();
     notify();
   }
   function update(){
     refreshButton.disabled=fullRefreshButton.disabled=state.busy||!state.data;reset.disabled=state.busy;refreshButton.textContent=state.busy?'正在加载…':'刷新';
+      matchButton.disabled = clearMatch.disabled = state.busy;
+      clearMatch.hidden = !state.match;
     exportButton.disabled=state.busy||state.exporting||!!state.error||!state.indexes.length;
     layoutButton.disabled=state.busy||!state.data||!!state.layoutPromise;syncLayoutStatus();
     for(const button of [refreshButton,fullRefreshButton,reset])button.setAttribute('aria-busy',String(state.busy));
     exportButton.setAttribute('aria-busy',String(state.busy||state.exporting));
-    message.className='material-message'+(state.error?' error-message':'');message.textContent=state.error||(state.busy?'正在从数据库加载耗材，请稍候…':state.note);message.hidden=!message.textContent;
+      message.className = 'material-message' + (state.error ? ' error-message' : '');
+      message.textContent = state.error || (state.busy ? '正在加载耗材，请稍候…' : state.note);
+      message.hidden = !message.textContent;
     const total=state.indexes.length,size=Number(state.draft.page_size||50),pages=Math.max(1,Math.ceil(total/size));if(state.data)state.page=Math.min(state.page,pages);saveMaterialPreferences();
     summary.textContent=state.data?'查询结果 · '+total.toLocaleString()+' 条 / 缓存 '+state.data.rows.length.toLocaleString()+' 条':'查询结果';pager.update(state.page,total,state.busy||!state.data);pager.info.replaceChildren(cacheLabel,message);
+      if (state.match) {
+          const {ids, unmatched, invalidCells} = state.match;
+          summary.textContent = '表格匹配 · 命中 ' + (ids.size - unmatched).toLocaleString() + ' 个 ID / ' + total.toLocaleString() + ' 条耗材 · 未匹配 ' + unmatched.toLocaleString() + ' 个 ID';
+          if (invalidCells) summary.textContent += ' · 已跳过 ' + invalidCells.toLocaleString() + ' 个无效单元格';
+      }
     const stamp=state.data?.fetched_at;cacheLabel.textContent=state.data?'全量缓存：'+(stamp?new Date(stamp).toLocaleString():'已加载')+(state.data.refreshed_at?'；范围刷新：'+new Date(state.data.refreshed_at).toLocaleString():''):'';
 
     const scrollLeft=tableArea.scrollLeft||0,scrollTop=tableArea.scrollTop||0;
@@ -307,18 +430,57 @@ function renderMaterials(content){
     try{await job;}catch(e){if(epoch!==state.epoch)return;if(e.status===401)showLogin(e.message);else state.error=e.message;}
     finally{if(epoch===state.epoch){state.busy=false;state.initializing=null;if(state.data)applyLocal(false,true);else notify();}}
   }
-  form.addEventListener('input',()=>{state.draft=readFilters();applyLocal();});
-  form.addEventListener('change',()=>{state.draft=readFilters();applyLocal();});
+
+    function applyFilters() {
+        const filters = readFilters();
+        if (state.match && Object.keys(filters).some(key => filters[key] !== state.draft[key])) {
+            state.match = null;
+            state.selected.clear();
+        }
+        state.draft = filters;
+        applyLocal();
+    }
+
+    form.addEventListener('input', applyFilters);
+    form.addEventListener('change', applyFilters);
   async function refreshMaterials(full=false){
-    if(state.busy||!state.data)return;const filters=readFilters();try{MaterialData.predicate(filters);}catch(error){state.error=error.message;notify();return;}
+      if (state.busy || !state.data) return;
+      const filters = readFilters();
+      full = full || !!state.match;
+      if (!full) {
+          try {
+              MaterialData.predicate(filters);
+          } catch (error) {
+              state.error = error.message;
+              notify();
+              return;
+          }
+      }
     const epoch=state.epoch,account=state.account;state.draft=filters;state.busy=true;state.error='';notify();
-    try{const queryFilters=full?{}:filters;const fresh=await api(full?'/api/materials/snapshot':'/api/materials/snapshot?'+new URLSearchParams(queryFilters));if(epoch!==state.epoch)return;state.data=MaterialData.merge(state.data,MaterialData.normalizeCodes(fresh),queryFilters);state.selected.clear();state.note=MaterialData.hasFilters(queryFilters)?'已刷新当前条件范围，其他缓存保留。点击全量刷新可更新全量缓存。':'全量缓存已刷新。';await saveCache(account,epoch);}
+      try {
+          const queryFilters = full ? {} : filters;
+          const fresh = await api('/api/materials/snapshot?' + new URLSearchParams({...queryFilters, refresh: '1'}));
+          if (epoch !== state.epoch) return;
+          state.data = MaterialData.merge(state.data, MaterialData.normalizeCodes(fresh), queryFilters);
+          state.selected.clear();
+          state.note = MaterialData.hasFilters(queryFilters) ? '已刷新当前条件范围，其他缓存保留。点击全量刷新可更新全量缓存。' : '全量缓存已刷新。';
+          await saveCache(account, epoch);
+      }
     catch(error){if(epoch!==state.epoch)return;if(error.status===401)showLogin(error.message);else state.error=error.message;}
     finally{if(epoch===state.epoch){state.busy=false;if(!state.error)applyLocal();else notify();}}
   }
   form.addEventListener('submit',e=>{e.preventDefault();return refreshMaterials();});
   refreshButton.onclick=()=>refreshMaterials();fullRefreshButton.onclick=()=>refreshMaterials(true);
-  reset.onclick=()=>{state.selected.clear();state.draft=MaterialData.defaults();for(const input of form.querySelectorAll('input'))input.value='';for(const select of form.querySelectorAll('select'))select.value=state.draft[select.name]||'';supplier.reset();pageSize.value='50';applyLocal();};
+    reset.onclick = () => {
+        state.match = null;
+        state.selected.clear();
+        state.draft = MaterialData.defaults();
+        for (const input of form.querySelectorAll('input')) input.value = '';
+        for (const select of form.querySelectorAll('select')) select.value = state.draft[select.name] || '';
+        supplier.reset();
+        pageSize.value = '50';
+        applyLocal();
+    };
   exportButton.onclick=()=>{
     if(state.exporting||!state.data||state.busy)return;
     const dialog=el('dialog','material-dialog export-dialog'),header=el('div','material-dialog-header'),title=el('h2','','导出'),options=el('div','export-options'),footer=el('div','material-dialog-footer'),confirm=el('button','','确定'),close=el('button','secondary','×');

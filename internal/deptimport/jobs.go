@@ -231,7 +231,7 @@ func (m *Manager) run(item *entry, request Request, api API, check func(context.
 			return
 		}
 		update(func(job *Job) { job.CurrentDepartment = ""; job.Stage = "设置低值单元包 " + good.SPDID })
-		result := configurePackage(ctx, packageSource, api, good, preparation.Target.ID, request.Package)
+		result := configurePackage(ctx, packageSource, api, good, deptIDs, preparation.Target.ID, request.Package)
 		update(func(job *Job) {
 			job.PackageResults = append(job.PackageResults, result)
 			job.PackageCompleted++

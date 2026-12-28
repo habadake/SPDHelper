@@ -7,9 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"nimaime/spdhelper/internal/update"
 )
+
+const DefaultMaterialRefreshMinutes = 30
 
 type SupplierAccount struct {
 	Username string `json:"username"`
@@ -24,10 +27,11 @@ type Config struct {
 		HRPURL     string `json:"hrp_url"`
 	} `json:"soap"`
 	Server struct {
-		Listen       string `json:"listen"`
-		CookieSecure bool   `json:"cookie_secure"`
-		SessionHours int    `json:"session_hours"`
-		DataDir      string `json:"data_dir"`
+		Listen                 string `json:"listen"`
+		CookieSecure           bool   `json:"cookie_secure"`
+		SessionHours           int    `json:"session_hours"`
+		DataDir                string `json:"data_dir"`
+		MaterialRefreshMinutes int    `json:"material_refresh_minutes"`
 	} `json:"server"`
 	SPD struct {
 		CenterDeptID     string   `json:"center_dept_id"`
@@ -112,6 +116,12 @@ func Parse(path string, b []byte) (Config, error) {
 	}
 	if c.Server.Listen == "" || c.Server.SessionHours < 1 || c.Server.SessionHours > 8760 || c.SPD.TimeoutSeconds < 1 || c.SPD.TimeoutSeconds > 120 || c.Server.DataDir == "" {
 		return c, fmt.Errorf("服务监听、会话时间、数据目录或超时配置无效")
+	}
+	if c.Server.MaterialRefreshMinutes == 0 {
+		c.Server.MaterialRefreshMinutes = DefaultMaterialRefreshMinutes
+	}
+	if c.Server.MaterialRefreshMinutes < 1 || int64(c.Server.MaterialRefreshMinutes) > (1<<63-1)/int64(time.Minute) {
+		return c, fmt.Errorf("server.material_refresh_minutes 必须为有效的分钟数")
 	}
 	if c.SPD.ValidateMethod != "GET" && c.SPD.ValidateMethod != "POST" {
 		return c, fmt.Errorf("validate_method 仅支持 GET/POST")

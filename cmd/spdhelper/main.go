@@ -94,6 +94,7 @@ func main() {
 		_ = listener.Close()
 		log.Fatal(e)
 	}
+	go app.RunMaterialSnapshotRefresh(ctx)
 	go func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()

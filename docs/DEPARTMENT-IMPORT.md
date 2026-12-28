@@ -10,7 +10,9 @@
 
 从 branch_goods_pkg_def 按 HOS_GOODS_ID 读取有效定义，按 QTY、ID 排序。EFF_FLAG=1 为常备，2 为非常备，0 排除。只有一个有效定义时直接选用；常备不足两个且允许非常备时将非常备加入候选；其余情况选择常备候选中的最小或最大包。没有候选时记录“请先设置院区单元包”。
 
-从 dept_goods_info 按 goods_id 读取所有启用科室，排除配置中的 SPD运营中心，未勾选覆盖时增加 pkg_def_id IS NULL。使用原版 `/unitPackageService/baseData/batchPkgSet` 的 PUT 请求，每个产品提交一次，参数为 deptIds、consumeMode、pkgQtyDef（定义 ID）、branchGoodsId（定义对应的院区产品 ID）。原站页面模块为 xqhC。单元包进度与逐产品结果单独显示。
+从 dept_goods_info 读取本次选中科室中该产品的启用记录，排除配置中的 SPD运营中心，未勾选覆盖时增加 pkg_def_id IS NULL。使用原版
+`/unitPackageService/baseData/batchPkgSet` 的 PUT 请求，每个产品提交一次，参数为 deptIds、consumeMode、pkgQtyDef（定义
+ID）、branchGoodsId（定义对应的院区产品 ID）。原站页面模块为 xqhC。单元包进度与逐产品结果单独显示。
 
 `spd.center_dept_id` 默认 `h00a2org-11899`，直接用于请购目标和单元包排除条件。后续功能的数据读取优先复用只读数据库，业务提交使用已核实的原站接口。
 

@@ -75,6 +75,26 @@ func TestSnapshotAndLocalExportDoNotRequeryDatabase(t *testing.T) {
 	if response = post(append(result.Rows, result.Rows...), true); response.Code != 422 {
 		t.Fatal("未限制本地导出行数")
 	}
+	snapshot := func(query string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/api/materials/snapshot"+query, nil)
+		req.AddCookie(&http.Cookie{Name: "spdhelper_session", Value: id})
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		return res
+	}
+	if response = snapshot("?page=2&page_size=20"); response.Code != 200 || repo.snapshotCalls != 1 ||
+		!bytes.Contains(response.Body.Bytes(), []byte(`"page":2,"page_size":20`)) {
+		t.Fatal("全量请求未复用快照或丢失分页参数")
+	}
+	if response = snapshot("?refresh=1"); response.Code != 200 || repo.snapshotCalls != 2 {
+		t.Fatal("手动全量刷新未查询数据库")
+	}
+	if response = snapshot("?enabled=no"); response.Code != 200 || repo.snapshotCalls != 3 {
+		t.Fatal("范围查询未读取数据库")
+	}
+	if response = snapshot(""); response.Code != 200 || repo.snapshotCalls != 3 {
+		t.Fatal("范围查询后未复用全量快照")
+	}
 }
 
 func TestMaterialLayoutPersistenceAndProjectedExport(t *testing.T) {

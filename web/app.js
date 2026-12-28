@@ -18,7 +18,7 @@ const overviewId = 'overview';
 let activeModule = 0, activeItem = overviewId, currentUser = null, checking = false;
 const openTabs = new Map();
 const pageDirectory = new Map(modules.flatMap((module, moduleIndex) => module.groups.flatMap(group =>
-  group.items.map(item => [item[0], { item, moduleIndex, path: module.name + ' / ' + group.name }])
+    group.items.map(item => [item[0], {item, moduleIndex, path: [module.name, group.name, item[1]].join(' / ')}])
 )));
 let favorites = null;
 async function api(path, options = {}) {
@@ -73,6 +73,23 @@ function closePage(itemId) {
   }
   render();
 }
+
+function setTabbarCollapsed(collapsed) {
+    const toggle = $('tabbar-toggle');
+    const label = collapsed ? '展开标签栏' : '收起标签栏';
+    $('tabbar').hidden = collapsed;
+    toggle.setAttribute('aria-expanded', String(!collapsed));
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+    toggle.firstElementChild.textContent = collapsed ? '↓' : '↑';
+}
+
+$('tabbar-toggle').addEventListener('click', () => {
+    const bar = $('tabbar');
+    setTabbarCollapsed(!bar.hidden);
+    if (!bar.hidden) bar.querySelector('.page-tab.active')?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    saveTabs();
+});
 function renderTabs() {
   const bar = $('tabbar');
   bar.replaceChildren();
@@ -164,7 +181,7 @@ function renderTabs() {
     close.onclick = () => closePage(item[0]);
     tab.append(star, close);
   }
-  activeTab?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (!bar.hidden) activeTab?.scrollIntoView({block: 'nearest', inline: 'nearest'});
 }
 function render() {
   const mod = modules[activeModule]; $('top-nav').replaceChildren();
@@ -172,13 +189,13 @@ function render() {
   $('section-title').textContent = mod.name; $('side-nav').replaceChildren();
   let selected = null;
   mod.groups.forEach(group => { const details = el('details'); details.open = true; details.append(el('summary', '', group.name)); group.items.forEach(item => { if (item[0] === activeItem) selected = item; const b = el('button', item[0] === activeItem ? 'active' : '', item[1]); b.type = 'button'; if (item[0] === activeItem) b.setAttribute('aria-current', 'page'); b.onclick = () => openPage(activeModule, item[0]); details.append(b); }); $('side-nav').append(details); });
-  $('breadcrumb').textContent = selected ? mod.name + ' / ' + selected[1] : mod.name;
+    $('breadcrumb').textContent = selected ? pageDirectory.get(activeItem).path : mod.name;
   if (selected) ensureTab(activeModule, selected);
   renderTabs();
   saveTabs();
 }
 function saveTabs() {
-  writePreference('tabs', { items: [...openTabs.keys()], activeItem, activeModule });
+    writePreference('tabs', {items: [...openTabs.keys()], activeItem, activeModule, collapsed: $('tabbar').hidden});
 }
 function ensureTab(moduleIndex, item) {
   if (openTabs.has(item[0])) return;
@@ -194,6 +211,7 @@ function restoreTabs() {
   favorites = { ids: new Set(), pending: new Set(), ready: false, loading: false, sorting: false, error: '' };
   loadFavorites();
   const saved = readPreference('tabs');
+    setTabbarCollapsed(saved?.collapsed === true);
   const storedIds = Array.isArray(saved?.items) ? saved.items : [];
   const tabs = [...new Set([overviewId, ...storedIds])].filter(id => pageDirectory.has(id));
   activeItem = tabs.includes(saved?.activeItem) ? saved.activeItem : overviewId;

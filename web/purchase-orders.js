@@ -5,7 +5,9 @@ const purchaseOrderStatuses = {
   11: '已初审', 12: '已初审', 13: '已初审', 15: '已审核', 20: '已提交',
   30: '部分确认', 40: '全部确认', 50: '部分收货', 60: '已完成', 70: '已关闭'
 };
+const purchaseLineStatuses = {0: '未确认', 10: '已确认', 15: '部分发货', 16: '全部发货', 20: '已收货', 30: '已关闭'};
 const purchaseOrderModes = {10: '低值采购', 20: '高值采购', 30: '办公用品', 40: '手术包', 50: '灭菌包', 60: '试剂'};
+const closablePurchaseOrderStatuses = new Set(['20', '30', '40', '50']);
 
 const purchaseOrderFields = [
   ['billId', '采购单号', 165, true], ['status', '状态', 100, true],
@@ -16,10 +18,11 @@ const purchaseOrderFields = [
   ['auditDate', '审核时间', 166], ['remark', '备注', 180]
 ];
 const purchaseOrderDetailFields = [
-  ['hosGoodsId', '耗材ID', 100, true], ['hosGoodsName', '名称', 190],
+    ['hosGoodsId', '耗材ID', 100, true], ['lineStatus', '明细状态', 100, true],
+    ['rowNumber', '行号', 80], ['hosGoodsName', '名称', 190],
   ['goodsGg', '规格', 170], ['hosPrice', '单价', 95],
   ['hosPkgQty', '采购单元', 100], ['pkgPerQty', '单元含量', 100],
-  ['hosPurQty', '采购数量', 100], ['hosUnit', '单位', 80],
+    ['hosPurQty', '采购数量', 100], ['receiveHosQty', '已收货数量', 110], ['hosUnit', '单位', 80],
   ['confirmQty', '确认数量', 100], ['purAmount', '采购金额', 110],
   ['mfrsName', '厂家', 180]
 ];
@@ -46,6 +49,7 @@ function purchaseExportFilename(title, grid) {
 function purchaseOrderRow(row) {
   return {
     ...row,
+      statusCode: String(row.status),
     status: purchaseOrderStatuses[row.status] ?? row.status,
     purMode: purchaseOrderModes[row.purMode] ?? row.purMode,
     extDatetime2: formatPurchaseDate(row.extDatetime2),
@@ -74,8 +78,82 @@ function renderPurchaseOrderHeader(container, order) {
   }
 }
 
-async function showPurchaseOrder(row) {
-  const dialog = el('dialog', 'material-dialog bill-dialog');
+function confirmPurchaseOrderClose(row, onClosed, line = null) {
+    const path = '/api/purchase-orders/' + encodeURIComponent(row.billId) +
+        (line ? '/lines/' + encodeURIComponent(line.id) : '') + '/close';
+    const dialog = el('dialog', 'material-dialog');
+    const header = el('div', 'material-dialog-header');
+    const title = el('h2', '', (line ? '关闭明细 · ' : '整单关闭 · ') + row.billId);
+    title.id = 'purchase-order-close-title';
+    dialog.setAttribute('aria-labelledby', title.id);
+    header.append(title);
+
+    const form = el('form');
+    const body = el('div', 'material-change-body');
+    const field = el('label', 'material-change-field', '关闭原因（选填）');
+    const reason = el('textarea');
+    reason.rows = 3;
+    reason.maxLength = 500;
+    field.append(reason);
+    const message = el('p', 'muted');
+    message.setAttribute('role', 'status');
+    message.hidden = true;
+    if (line) {
+        body.append(el('p', '', '仅关闭第 ' + (line.rowNumber || line.id) + ' 行 · ' + line.hosGoodsName),
+            el('p', 'muted', [line.goodsGg, '采购数量 ' + line.hosPurQty + line.hosUnit, '已收货 ' + line.receiveHosQty + line.hosUnit].filter(Boolean).join(' · ')));
+    }
+    body.append(field, message);
+
+    const footer = el('div', 'material-dialog-footer');
+    const cancel = el('button', 'secondary', '取消');
+    cancel.type = 'button';
+    cancel.onclick = () => dialog.close();
+    const signIn = el('button', 'secondary', '打开 SPD 供应商平台');
+    signIn.type = 'button';
+    signIn.hidden = true;
+    signIn.onclick = () => {
+        dialog.close();
+        openPage(pageDirectory.get('spd-supplier').moduleIndex, 'spd-supplier');
+    };
+    const submit = el('button', '', '确认关闭');
+    submit.type = 'submit';
+    footer.append(signIn, cancel, submit);
+    form.append(body, footer);
+    dialog.append(header, form);
+    dialog.oncancel = event => {
+        if (submit.disabled) event.preventDefault();
+    };
+    dialog.onclose = () => dialog.remove();
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        const closingReason = reason.value.trim();
+        submit.disabled = cancel.disabled = reason.disabled = true;
+        signIn.hidden = true;
+        message.hidden = false;
+        message.className = 'muted';
+        message.textContent = line ? '正在关闭明细…' : '正在关闭采购单…';
+        let result;
+        try {
+            result = await api(path, {
+                method: 'POST', body: JSON.stringify({closingReason})
+            });
+        } catch (error) {
+            message.className = 'error-message';
+            message.textContent = error.message;
+            signIn.hidden = !!line || error.status !== 428;
+            submit.disabled = cancel.disabled = reason.disabled = false;
+            return;
+        }
+        dialog.close();
+        onClosed(result.status);
+    };
+    document.body.append(dialog);
+    dialog.showModal();
+}
+
+async function showPurchaseOrder(row, onStatusChange) {
+    const dialog = el('dialog', 'material-dialog bill-dialog purchase-order-dialog');
   const header = el('div', 'material-dialog-header');
   const title = el('h2', '', '采购单明细 · ' + row.billId);
   title.id = 'purchase-order-detail-title';
@@ -86,9 +164,10 @@ async function showPurchaseOrder(row) {
   const info = el('dl', 'purchase-order-info');
   info.hidden = true;
   const grid = new LayoutTable('purchase-order-detail', purchaseOrderDetailFields, [
-    ['关闭明细', () => {}, undefined, 'secondary', () => true]
+      ['关闭明细', line => confirmPurchaseOrderClose(row, () => loadDetail(line), line),
+          line => line.canClose]
   ], {
-    showSelectAll: false,
+      pinnedColumns: 2, showSelectAll: false,
     filename: () => purchaseExportFilename('采购单明细_' + row.billId, grid)
   });
   grid.root.hidden = true;
@@ -101,20 +180,35 @@ async function showPurchaseOrder(row) {
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog);
   dialog.showModal();
-  try {
-    const detail = await api('/api/purchase-orders/' + encodeURIComponent(row.billId));
-    if (!dialog.isConnected) return;
-    renderPurchaseOrderHeader(info, detail.header);
-    info.hidden = false;
-    grid.root.hidden = false;
-    grid.setRows(detail.purchaseList.map(line => ({
-      ...line, hosGoodsId: String(line.hosGoodsId ?? '').match(/\d+$/)?.[0] ?? ''
-    })));
-    status.hidden = true;
-  } catch (error) {
-    status.className = 'error-message';
-    status.textContent = error.message;
-  }
+
+    async function loadDetail(closedLine) {
+        if (closedLine) {
+            status.hidden = false;
+            status.textContent = '明细已关闭，正在刷新…';
+            grid.root.hidden = info.hidden = true;
+        }
+        try {
+            const detail = await api('/api/purchase-orders/' + encodeURIComponent(row.billId));
+            const order = detail.header;
+            onStatusChange(order.status);
+            if (!dialog.isConnected) return;
+            info.replaceChildren();
+            renderPurchaseOrderHeader(info, order);
+            info.hidden = grid.root.hidden = false;
+            grid.setRows(detail.purchaseList.map(line => ({
+                ...line, lineStatus: purchaseLineStatuses[line.status] ?? line.status,
+                hosGoodsId: String(line.hosGoodsId ?? '').match(/\d+$/)?.[0] ?? ''
+            })), null, grid.pagination.page);
+            status.textContent = [closedLine && '已关闭明细 · ' + closedLine.hosGoodsName, detail.receiptWarning].filter(Boolean).join('。');
+            status.className = detail.receiptWarning ? 'error-message' : 'muted';
+            status.hidden = !status.textContent;
+        } catch (error) {
+            status.className = 'error-message';
+            status.textContent = (closedLine ? '明细已关闭，刷新失败，请重新查询。' : '') + error.message;
+        }
+    }
+
+    await loadDetail();
 }
 
 function renderPurchaseOrders(content) {
@@ -168,9 +262,22 @@ function renderPurchaseOrders(content) {
   actions.append(query, reset);
   heading.append(el('h2', '', '筛选条件'), actions, status, createFilterLock(panel, 'spdhelper_purchase_order_filter_locked'));
   panel.append(heading, form);
+    let resultStatus = '';
+
+    function updateStatus(billId, statusCode) {
+        if (!grid.rows.some(order => order.billId === billId && order.statusCode !== statusCode)) return;
+        const rows = grid.rows.map(order => order.billId === billId ? {
+            ...order, statusCode, status: purchaseOrderStatuses[statusCode] ?? statusCode
+        } : order);
+        grid.setRows(resultStatus ? rows.filter(order => order.statusCode === resultStatus) : rows, null, grid.pagination.page);
+    }
   const grid = new LayoutTable('purchase-orders', purchaseOrderFields, [
-    ['查看', showPurchaseOrder],
-    ['整单关闭', () => {}, undefined, 'secondary', () => true]
+      ['查看', row => showPurchaseOrder(row, code => updateStatus(row.billId, code))],
+      ['整单关闭', row => confirmPurchaseOrderClose(row, closedStatus => {
+          updateStatus(row.billId, closedStatus);
+          status.className = 'muted';
+          status.textContent = '采购单 ' + row.billId + ' 已关闭';
+      }), undefined, 'secondary', row => !closablePurchaseOrderStatuses.has(row.statusCode)]
   ], {pinnedColumns: 2, filename: () => purchaseExportFilename('采购单管理', grid)});
   content.append(panel, grid.root);
 
@@ -187,6 +294,7 @@ function renderPurchaseOrders(content) {
     grid.setRows([]);
     try {
       const rows = await api('/api/purchase-orders', {method: 'POST', body: JSON.stringify(input)});
+        resultStatus = input.status;
       if (content.isConnected) grid.setRows(rows.map(purchaseOrderRow));
       status.textContent = '';
     } catch (error) {

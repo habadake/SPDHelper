@@ -4,8 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"nimaime/spdhelper/internal/spd"
 	"time"
+
+	"nimaime/spdhelper/internal/spd"
 )
 
 const PackageSetPath = "/unitPackageService/baseData/batchPkgSet"
@@ -33,7 +34,7 @@ type PackageDefinition struct {
 }
 type PackageSource interface {
 	PackageDefinitions(context.Context, string) ([]PackageDefinition, error)
-	PackageDepartments(context.Context, string, string, bool) ([]string, error)
+	PackageDepartments(ctx context.Context, goodsID string, deptIDs []string, center string, overwrite bool) ([]string, error)
 }
 
 // Definitions arrive in exact decimal QTY order from MySQL. Preserve that order when selecting.
@@ -83,15 +84,21 @@ func (s *SQLSource) PackageDefinitions(ctx context.Context, goodsID string) ([]P
 	}
 	return result, rows.Err()
 }
-func (s *SQLSource) PackageDepartments(ctx context.Context, goodsID, center string, overwrite bool) ([]string, error) {
+func (s *SQLSource) PackageDepartments(ctx context.Context, goodsID string, deptIDs []string, center string, overwrite bool) ([]string, error) {
+	if len(deptIDs) == 0 {
+		return nil, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	query := `SELECT DISTINCT d.dept_id FROM dept_goods_info d JOIN hos_goods_info h ON h.id=d.goods_id WHERE d.goods_id=? AND d.hos_id=? AND d.flag='1' AND h.flag='1' AND h.pur_mode='10' AND d.dept_id<>?`
+	scope := maintenanceFilter(deptIDs, []Good{{ID: goodsID}})
+	query := `SELECT DISTINCT d.dept_id FROM dept_goods_info d JOIN hos_goods_info h ON h.id=d.goods_id
+WHERE d.hos_id=? AND d.dept_id IN (` + scope.deptParams + `) AND d.goods_id IN (` + scope.goodsParams + `)
+  AND d.flag='1' AND h.flag='1' AND h.pur_mode='10' AND d.dept_id<>?`
 	if !overwrite {
 		query += " AND d.pkg_def_id IS NULL"
 	}
 	query += " ORDER BY d.dept_id"
-	rows, e := s.DB.QueryContext(ctx, query, goodsID, CorpID, center)
+	rows, e := s.DB.QueryContext(ctx, query, append(scope.args, center)...)
 	if e != nil {
 		return nil, e
 	}
@@ -116,7 +123,7 @@ type PackageResult struct {
 	AuthFailed  bool   `json:"-"`
 }
 
-func configurePackage(ctx context.Context, source PackageSource, api API, good Good, center string, options PackageOptions) PackageResult {
+func configurePackage(ctx context.Context, source PackageSource, api API, good Good, deptIDs []string, center string, options PackageOptions) PackageResult {
 	result := PackageResult{SPDID: good.SPDID, Name: good.Name, Status: "failed"}
 	defs, e := source.PackageDefinitions(ctx, good.ID)
 	if e != nil {
@@ -129,7 +136,7 @@ func configurePackage(ctx context.Context, source PackageSource, api API, good G
 		result.Message = "请先设置院区单元包"
 		return result
 	}
-	departments, e := source.PackageDepartments(ctx, good.ID, center, options.Overwrite)
+	departments, e := source.PackageDepartments(ctx, good.ID, deptIDs, center, options.Overwrite)
 	if e != nil {
 		result.Message = "读取科室产品失败"
 		return result

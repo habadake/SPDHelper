@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"nimaime/spdhelper/internal/materials"
 	"nimaime/spdhelper/internal/spd"
 	"nimaime/spdhelper/internal/xlsx"
 )
@@ -239,10 +240,32 @@ func (s *Server) changeBills(w http.ResponseWriter, r *http.Request) {
 			Rows  int            `json:"rows"`
 			Query map[string]any `json:"queryObject"`
 		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&input) != nil || input.Page < 1 || input.Rows < 1 || input.Rows > 200 {
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&input) != nil || input.Page < 1 || input.Page > 100000000 || input.Rows < 1 || input.Rows > 200 {
 			respond(w, 400, map[string]string{"message": "查询参数无效"})
 			return
 		}
+		if keyword, _ := input.Query["keyword"].(string); strings.TrimSpace(keyword) != "" {
+			service, ok := s.Materials.(*materials.Service)
+			if !ok || service.DB == nil {
+				detailFail(w, 503, "耗材数据库不可用")
+				return
+			}
+			hosID, _ := purchaseOrderIdentity(login.LoginResult)
+			if hosID == "" {
+				detailFail(w, 403, "未获取到登录机构，请重新登录")
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), service.QueryTimeout)
+			defer cancel()
+			result, err := searchChangeBills(ctx, service.DB, hosID, input.Query, input.Page, input.Rows)
+			if err != nil {
+				detailFail(w, 500, "产品变更单查询失败")
+				return
+			}
+			respond(w, 200, result)
+			return
+		}
+		delete(input.Query, "keyword")
 		data, err = changeCall(r.Context(), s.SPD, login, "listByPage", map[string]any{"page": input.Page, "rows": input.Rows, "queryObject": input.Query, "orderBy": ""})
 	} else {
 		obj, e := s.SPD.DoJSON(r.Context(), login, "GET", changePath+"getById/"+url.PathEscape(r.PathValue("id")), nil)
@@ -250,19 +273,7 @@ func (s *Server) changeBills(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			data, _ = json.Marshal(obj)
 			if r.PathValue("mode") == "transit" {
-				var details []map[string]any
-				err = json.Unmarshal(obj["subList"], &details)
-				if err == nil {
-					path := "decideGoodsOnWays"
-					if strings.Trim(string(obj["maintainStatus"]), "\"") == "31" {
-						path = "decideGoodsOnWays4StopPurchase"
-					}
-					if len(details) == 0 {
-						data = json.RawMessage("[]")
-					} else {
-						data, err = changeCall(r.Context(), s.SPD, login, path, details)
-					}
-				}
+				data, err = s.changeTransit(r.Context(), login, obj)
 			}
 		}
 	}

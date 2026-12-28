@@ -41,6 +41,11 @@ type purchaseOrder struct {
 }
 
 type purchaseOrderLine struct {
+	ReceivedQty string `json:"receiveHosQty"`
+	CanClose    bool   `json:"canClose"`
+	RowNumber   string `json:"rowNumber"`
+	ID          string `json:"id"`
+	Status      string `json:"status"`
 	GoodsID     string `json:"hosGoodsId"`
 	GoodsName   string `json:"hosGoodsName"`
 	GeneralName string `json:"generalName"`
@@ -62,6 +67,7 @@ type purchaseOrderLine struct {
 }
 
 type purchaseOrderHeader struct {
+	PurMode      string `json:"purMode"`
 	BillID       string `json:"billId"`
 	Status       string `json:"status"`
 	PurKind      string `json:"purKind"`
@@ -80,8 +86,38 @@ type purchaseOrderHeader struct {
 }
 
 type purchaseOrderDetail struct {
-	Header       purchaseOrderHeader `json:"header"`
-	PurchaseList []purchaseOrderLine `json:"purchaseList"`
+	id             string
+	ReceiptWarning string              `json:"receiptWarning,omitempty"`
+	Header         purchaseOrderHeader `json:"header"`
+	PurchaseList   []purchaseOrderLine `json:"purchaseList"`
+}
+
+func (d *purchaseOrderDetail) applyReceipts(lines map[string]purchaseCloseRow) {
+	for i := range d.PurchaseList {
+		line := &d.PurchaseList[i]
+		source := lines[line.ID]
+		if source == nil || source.text("receiveHosQty") == "" || source.text("hosPurQty") == "" {
+			d.ReceiptWarning = "部分明细未获取到 SPD 收货数量，请重新查询后再关闭。"
+			continue
+		}
+		line.ReceivedQty = source.text("receiveHosQty")
+		line.PurQty = source.text("hosPurQty")
+		line.Status = source.text("status")
+		line.CanClose = source.canCloseLine()
+	}
+}
+
+func purchaseOrderIdentity(raw json.RawMessage) (corpID, userID string) {
+	var profile struct {
+		Data struct {
+			CorpID string `json:"corpId"`
+			UserID string `json:"userId"`
+		}
+	}
+	if json.Unmarshal(raw, &profile) != nil {
+		return "", ""
+	}
+	return profile.Data.CorpID, profile.Data.UserID
 }
 
 // Apply the supplier visibility rule used by the original purchase list.
@@ -94,7 +130,7 @@ WHERE p.purchase_company_id = ? AND p.flag = 1
     ELSE 1 END = 1`
 
 const purchaseOrderHeaderQuery = `
-SELECT p.id, p.bill_id, COALESCE(p.status, ''), COALESCE(p.pur_kind, ''),
+SELECT p.id, p.bill_id, COALESCE(p.sub_pur_mode, p.pur_mode, ''), COALESCE(p.status, ''), COALESCE(p.pur_kind, ''),
        COALESCE(p.prov_name, ''), COALESCE(p.sub_prov_name, ''), COALESCE(c.cname, ''),
        COALESCE(buy.cname, ''), COALESCE(NULLIF(p.recieve_org_name, ''), rec.cname, ''),
        COALESCE(p.fill_date, ''),
@@ -126,7 +162,7 @@ FROM purchase p
 LEFT JOIN sys_org o ON o.id = p.recieve_org_id`
 
 const purchaseOrderLineQuery = `
-SELECT COALESCE(pl.hos_goods_id, ''), COALESCE(pl.hos_goods_name, ''), COALESCE(hgi.general_name, ''),
+SELECT pl.id, COALESCE(pl.row_number, ''), COALESCE(pl.status, ''), COALESCE(pl.hos_goods_id, ''), COALESCE(pl.hos_goods_name, ''), COALESCE(hgi.general_name, ''),
        COALESCE(vg.goods_gg, hgi.goods_gg, ''), COALESCE(hgi.mi_gg, ''), COALESCE(hgi.mi_type, ''),
        COALESCE(pl.hos_price, ''), COALESCE(pl.hos_pkg_qty, ''), COALESCE(pl.pkg_per_qty, ''),
        COALESCE(pl.hos_pur_qty, ''), COALESCE(pl.hos_unit, ''),
@@ -265,16 +301,15 @@ ORDER BY name, p.prov_id`, corpID, userID, userID)
 
 func readPurchaseOrderDetail(ctx context.Context, db *sql.DB, corpID, userID, billID string) (*purchaseOrderDetail, error) {
 	var detail purchaseOrderDetail
-	var id string
 	h := &detail.Header
 	err := db.QueryRowContext(ctx, purchaseOrderHeaderQuery, corpID, userID, userID, billID).Scan(
-		&id, &h.BillID, &h.Status, &h.PurKind, &h.ProvName, &h.SubProvName, &h.PurchaseOrg,
+		&detail.id, &h.BillID, &h.PurMode, &h.Status, &h.PurKind, &h.ProvName, &h.SubProvName, &h.PurchaseOrg,
 		&h.PurchaseDept, &h.ReceiveDept, &h.FillDate, &h.FillterName, &h.Deadline, &h.Quantity,
 		&h.SumAmount, &h.Settlement, &h.Remark)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, purchaseOrderLineQuery, corpID, id)
+	rows, err := db.QueryContext(ctx, purchaseOrderLineQuery, corpID, detail.id)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +317,7 @@ func readPurchaseOrderDetail(ctx context.Context, db *sql.DB, corpID, userID, bi
 	detail.PurchaseList = []purchaseOrderLine{}
 	for rows.Next() {
 		var line purchaseOrderLine
-		if err := rows.Scan(&line.GoodsID, &line.GoodsName, &line.GeneralName, &line.GoodsGg, &line.MiGg,
+		if err := rows.Scan(&line.ID, &line.RowNumber, &line.Status, &line.GoodsID, &line.GoodsName, &line.GeneralName, &line.GoodsGg, &line.MiGg,
 			&line.MiType, &line.Price, &line.PkgQty, &line.PkgPerQty, &line.PurQty, &line.Unit, &line.ConfirmQty,
 			&line.Amount, &line.Brand, &line.MfrsName, &line.SubProvName, &line.ICDCode, &line.Remark); err != nil {
 			return nil, err
@@ -293,22 +328,12 @@ func readPurchaseOrderDetail(ctx context.Context, db *sql.DB, corpID, userID, bi
 }
 
 func (s *Server) purchaseOrders(w http.ResponseWriter, r *http.Request) {
-	if !s.requireSession(w, r) {
+	login := s.validatedSession(w, r)
+	if login == nil {
 		return
 	}
-	cookie, _ := r.Cookie(cookieName)
-	login, err := s.Store.Get(cookie.Value)
-	if err != nil {
-		respond(w, 401, map[string]string{"message": "登录已失效，请重新登录"})
-		return
-	}
-	var profile struct {
-		Data struct {
-			CorpID string `json:"corpId"`
-			UserID string `json:"userId"`
-		}
-	}
-	if json.Unmarshal(login.LoginResult, &profile) != nil || profile.Data.CorpID == "" || profile.Data.UserID == "" {
+	corpID, userID := purchaseOrderIdentity(login.LoginResult)
+	if corpID == "" || userID == "" {
 		respond(w, 403, map[string]string{"message": "当前登录缺少采购单查询所需的机构或用户信息"})
 		return
 	}
@@ -319,8 +344,8 @@ func (s *Server) purchaseOrders(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), service.QueryTimeout)
 	defer cancel()
-	corpID, userID := profile.Data.CorpID, profile.Data.UserID
 	billID := r.PathValue("billID")
+	var err error
 	if r.Method == http.MethodGet && billID == "" {
 		var suppliers []materials.Supplier
 		suppliers, err = readPurchaseOrderSuppliers(ctx, service.DB, corpID, userID)
@@ -336,6 +361,14 @@ func (s *Server) purchaseOrders(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err == nil {
+			if detail.Header.PurMode == "20" {
+				lines, receiptErr := s.purchaseLines(r.Context(), login, detail.id, detail.Header.BillID)
+				if receiptErr != nil {
+					detail.ReceiptWarning = "未能获取 SPD 收货数量，请重新查询后再关闭明细。"
+				} else {
+					detail.applyReceipts(lines)
+				}
+			}
 			respond(w, 200, detail)
 			return
 		}

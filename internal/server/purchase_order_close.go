@@ -1,0 +1,338 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"nimaime/spdhelper/internal/materials"
+	"nimaime/spdhelper/internal/spd"
+)
+
+const purchaseCloseListPath = "/spdHDIService/order/purchase/purchaseCloseList"
+const purchaseClosePath = "/spdHDIService/order/purchase/getBatchclosePur"
+
+var closablePurchaseStatuses = []string{"20", "30", "40", "50"}
+
+type purchaseCloseResult struct {
+	Code    json.RawMessage `json:"code"`
+	Message string          `json:"msg"`
+	Data    json.RawMessage `json:"data"`
+}
+
+func (r purchaseCloseResult) succeeded() bool {
+	return string(r.Code) == "0" || string(r.Code) == `"0"`
+}
+
+type purchaseCloseRow map[string]json.RawMessage
+
+func (row purchaseCloseRow) text(key string) string {
+	var text string
+	if json.Unmarshal(row[key], &text) == nil {
+		return text
+	}
+	var number json.Number
+	_ = json.Unmarshal(row[key], &number)
+	return number.String()
+}
+
+func (p *supplierProxy) purchaseClosePOST(ctx context.Context, sessionID string, login *spd.SupplierSession, path string, payload any) (purchaseCloseResult, error) {
+	var result purchaseCloseResult
+	req, err := spd.SupplierPOST(ctx, path, payload)
+	if err != nil {
+		return result, err
+	}
+	res, err := p.do(sessionID, req, login)
+	if err != nil {
+		return result, err
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case http.StatusUnauthorized, http.StatusFound, http.StatusSeeOther:
+		return result, spd.ErrAuth
+	case http.StatusForbidden:
+		return result, errPurchaseCloseForbidden
+	case http.StatusOK:
+	default:
+		return result, spd.ErrUnavailable
+	}
+	const limit = 8 << 20
+	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil || len(body) > limit || json.Unmarshal(body, &result) != nil || len(result.Code) == 0 || string(result.Code) == "null" {
+		return result, spd.ErrUnavailable
+	}
+	return result, nil
+}
+
+var errPurchaseCloseForbidden = errors.New("供应商账号无权执行采购单关闭操作")
+
+func (p *supplierProxy) readPurchaseCloseRow(ctx context.Context, sessionID string, login *spd.SupplierSession, corpID, id, billID string) (purchaseCloseRow, error) {
+	const pageSize = 30
+	var match purchaseCloseRow
+	for page := 1; ; page++ {
+		// The helper already selected the bill, so omit the supplier page's default age filter.
+		result, err := p.purchaseClosePOST(ctx, sessionID, login, purchaseCloseListPath, map[string]any{
+			"orderBy": "", "page": page, "rows": pageSize,
+			"queryObject": map[string]any{
+				"billId": billID, "purchaseComId": corpID, "statusList": closablePurchaseStatuses,
+				"branchId": "", "provName": "", "status": "", "purMode": 1000, "purType": "", "sdate": nil, "edate": nil,
+			},
+		})
+		if err != nil {
+			return nil, err
+		}
+		var list struct {
+			Rows  []purchaseCloseRow `json:"data"`
+			Total int                `json:"total"`
+		}
+		if !result.succeeded() || json.Unmarshal(result.Data, &list) != nil {
+			return nil, spd.ErrUnavailable
+		}
+		// SPD can return partial matches and may leave the internal ID null.
+		for _, row := range list.Rows {
+			if row.text("billId") != billID {
+				continue
+			}
+			if match != nil {
+				return nil, nil
+			}
+			match = row
+		}
+		if len(list.Rows) == 0 || page*pageSize >= list.Total {
+			break
+		}
+	}
+	switch string(match["id"]) {
+	case "", "null", `""`:
+		return match, nil
+	default:
+		if match.text("id") == id {
+			return match, nil
+		}
+		return nil, nil
+	}
+}
+
+func purchaseCloseFailure(err error, submitting bool) (int, string) {
+	switch {
+	case errors.Is(err, spd.ErrAuth):
+		return http.StatusPreconditionRequired, "请在工作台登录 SPD 供应商平台后重试"
+	case errors.Is(err, errPurchaseCloseForbidden):
+		return http.StatusForbidden, errPurchaseCloseForbidden.Error()
+	case submitting:
+		return http.StatusBadGateway, "未能确认整单关闭结果，请查询采购单状态后再操作"
+	default:
+		return http.StatusBadGateway, "无法从 SPD 供应商平台查询可关闭的采购单，请稍后重试"
+	}
+}
+
+func (s *Server) closePurchaseOrder(w http.ResponseWriter, r *http.Request) {
+	login := s.validatedSession(w, r)
+	if login == nil {
+		return
+	}
+	corpID, userID := purchaseOrderIdentity(login.LoginResult)
+	if corpID == "" || userID == "" {
+		respond(w, http.StatusForbidden, map[string]string{"message": "当前登录缺少采购单操作所需的机构或用户信息"})
+		return
+	}
+	billID := r.PathValue("billID")
+	lineID := r.PathValue("lineID")
+	var input struct {
+		ClosingReason string `json:"closingReason"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
+	if strings.TrimSpace(billID) == "" || utf8.RuneCountInString(billID) > 200 ||
+		(lineID != "" && (strings.TrimSpace(lineID) == "" || utf8.RuneCountInString(lineID) > 200)) ||
+		dec.Decode(&input) != nil || dec.Decode(new(json.RawMessage)) != io.EOF {
+		respond(w, http.StatusBadRequest, map[string]string{"message": "采购单关闭请求无效"})
+		return
+	}
+	if utf8.RuneCountInString(input.ClosingReason) > 500 {
+		respond(w, http.StatusBadRequest, map[string]string{"message": "关闭原因不能超过 500 个字符"})
+		return
+	}
+
+	service, ok := s.Materials.(*materials.Service)
+	if !ok || service.DB == nil {
+		respond(w, http.StatusServiceUnavailable, map[string]string{"message": "采购单数据库连接未初始化"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), service.QueryTimeout)
+	var id, status, mode string
+	var uniqueBillID bool
+	err := service.DB.QueryRowContext(ctx, `SELECT p.id, COALESCE(p.status, ''), NOT EXISTS (
+		SELECT 1 FROM purchase other_purchase
+		WHERE other_purchase.bill_id = p.bill_id AND other_purchase.purchase_company_id = p.purchase_company_id
+		  AND other_purchase.flag = 1 AND other_purchase.id <> p.id
+	), COALESCE(p.sub_pur_mode, p.pur_mode, '') FROM purchase p`+purchaseOrderScope+" AND p.bill_id = ?", corpID, userID, userID, billID).
+		Scan(&id, &status, &uniqueBillID, &mode)
+	cancel()
+	if errors.Is(err, sql.ErrNoRows) {
+		respond(w, http.StatusNotFound, map[string]string{"message": "未找到可操作的采购单"})
+		return
+	}
+	if err != nil {
+		respond(w, http.StatusServiceUnavailable, map[string]string{"message": "无法核对采购单，请稍后重试"})
+		return
+	}
+	if !uniqueBillID {
+		respond(w, http.StatusConflict, map[string]string{"message": "当前机构有多张采购单使用该单号，无法确认应关闭的采购单"})
+		return
+	}
+	if lineID != "" {
+		if mode != "20" {
+			respond(w, http.StatusConflict, map[string]string{"message": "仅高值采购计划支持关闭明细"})
+			return
+		}
+	} else if !slices.Contains(closablePurchaseStatuses, status) {
+		respond(w, http.StatusConflict, map[string]string{"message": "采购单当前状态无法整单关闭，请重新查询"})
+		return
+	}
+	if _, busy := s.purchaseOrderCloses.LoadOrStore(id, struct{}{}); busy {
+		respond(w, http.StatusConflict, map[string]string{"message": "该采购单正在关闭，请稍后查询状态"})
+		return
+	}
+	defer s.purchaseOrderCloses.Delete(id)
+
+	if lineID != "" {
+		s.closePurchaseLine(w, r, login, id, billID, lineID, input.ClosingReason)
+		return
+	}
+
+	cookie, _ := r.Cookie(cookieName)
+	code, message := s.closeSupplierPurchase(r.Context(), cookie.Value, corpID, id, billID, input.ClosingReason)
+	if code != http.StatusOK {
+		detailFail(w, code, message)
+		return
+	}
+	respond(w, http.StatusOK, map[string]string{"status": "70"})
+}
+
+func (s *Server) closeSupplierPurchase(ctx context.Context, sessionID, corpID, id, billID, reason string) (int, string) {
+	supplierLogin, err := s.Store.Supplier(sessionID)
+	if err != nil || supplierLogin.Tag == "" {
+		return purchaseCloseFailure(spd.ErrAuth, false)
+	}
+	var supplierProfile struct {
+		CorpID string `json:"corpId"`
+	}
+	if json.Unmarshal(supplierLogin.Profile, &supplierProfile) != nil || supplierProfile.CorpID != corpID {
+		return http.StatusForbidden, "SPD 供应商平台登录机构与采购单所属机构不一致"
+	}
+	row, err := s.supplier.readPurchaseCloseRow(ctx, sessionID, supplierLogin, corpID, id, billID)
+	if err != nil {
+		return purchaseCloseFailure(err, false)
+	}
+	if row == nil || !slices.Contains(closablePurchaseStatuses, row.text("status")) {
+		return http.StatusConflict, "SPD 供应商平台未返回该采购单的可关闭记录，请重新查询状态"
+	}
+	current, err := s.Store.Supplier(sessionID)
+	if err != nil || current.BrowserTag() != supplierLogin.BrowserTag() {
+		return purchaseCloseFailure(spd.ErrAuth, false)
+	}
+	row["closingReason"], _ = json.Marshal(reason)
+	result, err := s.supplier.purchaseClosePOST(ctx, sessionID, current, purchaseClosePath, []purchaseCloseRow{row})
+	if err != nil {
+		return purchaseCloseFailure(err, true)
+	}
+	if !result.succeeded() {
+		message := strings.TrimSpace(result.Message)
+		if message == "" {
+			message = "SPD 供应商平台拒绝关闭该采购单，请重新查询状态"
+		}
+		return http.StatusConflict, message
+	}
+	return http.StatusOK, ""
+}
+
+const purchaseServicePath = "/spdHERPService/order/purchase/"
+
+// SPD reports receipts in hospital units. Confirmation and shipment do not
+// consume the remaining quantity, even when the order status has changed.
+func (line purchaseCloseRow) canCloseLine() bool {
+	if line == nil || line.text("status") == "30" {
+		return false
+	}
+	ordered, err := strconv.ParseFloat(line.text("hosPurQty"), 64)
+	received, receiveErr := strconv.ParseFloat(line.text("receiveHosQty"), 64)
+	return err == nil && receiveErr == nil && received >= 0 && received < ordered
+}
+
+// getPurchase supplies both the receipt quantities and the full line required
+// by closePurchaseList. Keep the original types and index by line ID, not goods ID.
+func (s *Server) purchaseLines(ctx context.Context, login *spd.Session, id, billID string) (map[string]purchaseCloseRow, error) {
+	result, err := s.SPD.DoJSON(ctx, login, http.MethodGet, purchaseServicePath+"getPurchase/"+url.PathEscape(billID), nil)
+	if err != nil {
+		return nil, err
+	}
+	var order purchaseCloseRow
+	var lines []purchaseCloseRow
+	if purchaseCloseRow(result).text("code") != "0" || json.Unmarshal(result["data"], &order) != nil ||
+		order.text("billId") != billID || order.text("id") != id || json.Unmarshal(order["purchaseList"], &lines) != nil {
+		return nil, spd.ErrUnavailable
+	}
+	byID := make(map[string]purchaseCloseRow, len(lines))
+	for _, line := range lines {
+		key := line.text("id")
+		if _, duplicate := byID[key]; duplicate || line.text("billId") != id || key == "" {
+			byID[key] = nil
+			continue
+		}
+		line["mainStatus"] = order["status"]
+		byID[key] = line
+	}
+	return byID, nil
+}
+
+func (s *Server) closePurchaseLine(w http.ResponseWriter, r *http.Request, login *spd.Session, id, billID, lineID, reason string) {
+	ctx := r.Context()
+	lines, err := s.purchaseLines(ctx, login, id, billID)
+	if errors.Is(err, spd.ErrAuth) {
+		s.upstreamError(w, err)
+		return
+	}
+	if err != nil {
+		respond(w, http.StatusBadGateway, map[string]string{"message": "无法从 SPD 读取采购明细，请稍后重试"})
+		return
+	}
+	line := lines[lineID]
+	if !line.canCloseLine() {
+		respond(w, http.StatusConflict, map[string]string{"message": "未找到尚未收满且未关闭的采购明细，请重新查询"})
+		return
+	}
+	code, message := s.submitPurchaseLine(ctx, login, line, reason)
+	if code != http.StatusOK {
+		detailFail(w, code, message)
+		return
+	}
+	respond(w, http.StatusOK, map[string]string{"status": "30"})
+}
+
+func (s *Server) submitPurchaseLine(ctx context.Context, login *spd.Session, line purchaseCloseRow, reason string) (int, string) {
+	line["remark"], _ = json.Marshal(reason)
+	result, err := s.SPD.DoJSON(ctx, login, http.MethodPost, purchaseServicePath+"closePurchaseList", line)
+	if errors.Is(err, spd.ErrAuth) {
+		return http.StatusUnauthorized, "SPD 登录状态已失效，请重新登录"
+	}
+	code := purchaseCloseRow(result).text("code")
+	if err != nil || code == "" {
+		return http.StatusBadGateway, "未能确认明细关闭结果，请重新查询状态后再操作"
+	}
+	if code != "0" {
+		message := strings.TrimSpace(purchaseCloseRow(result).text("msg"))
+		if message == "" {
+			message = "SPD 拒绝关闭该明细，请重新查询状态"
+		}
+		return http.StatusConflict, message
+	}
+	return http.StatusOK, ""
+}

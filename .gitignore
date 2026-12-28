@@ -7,3 +7,4 @@ reference/
 .spdhelper-update-*/
 
 *.log
+.DS_Store

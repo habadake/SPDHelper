@@ -18,8 +18,8 @@ function renderStockClassification(content) {
   const download = el('button', 'secondary', '导出 XLSX');
   search.type = 'submit';
   download.type = 'button';
-  heading.append(el('h2', '', title), search, download);
-  const fields = el('fieldset', 'logistics-filters');
+    heading.append(el('h2', '', title), download);
+    const fields = el('fieldset', 'logistics-filters stock-classification-filters');
   const monthField = el('div', 'filter-field');
   const label = el('label', '', '结算月份');
   const month = el('input');
@@ -33,7 +33,7 @@ function renderStockClassification(content) {
     prefix: 'stock-classification-',
     load: async () => (await api(endpoint + '/suppliers')).suppliers
   });
-  fields.append(monthField, supplier.group);
+    fields.append(monthField, supplier.group, search);
   const error = el('p', 'error');
   error.setAttribute('role', 'alert');
   error.hidden = true;
@@ -53,6 +53,7 @@ function renderStockClassification(content) {
   status.setAttribute('role', 'status');
   pager.append(previous, status, next);
   panel.append(wrap, pager);
+    content.classList.add('stock-classification-page');
   content.append(form, panel);
 
   const pageSize = 50;

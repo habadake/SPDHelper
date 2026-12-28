@@ -23,12 +23,19 @@ func (s *Server) materialSnapshot(w http.ResponseWriter, r *http.Request) {
 		s.materialError(w, errors.New("数据库未初始化"))
 		return
 	}
-	f, e := materials.ParseFilter(r.URL.Query())
+	query := r.URL.Query()
+	f, e := materials.ParseFilter(query)
 	if e != nil {
 		respond(w, 400, map[string]string{"message": e.Error()})
 		return
 	}
-	result, e := s.Materials.Snapshot(r.Context(), f)
+	var result materials.Result
+	if f == (materials.Filter{Page: f.Page, PageSize: f.PageSize}) {
+		result, e = s.materialSnapshots.get(r.Context(), s.Materials, query.Get("refresh") == "1")
+		result.Page, result.PageSize = f.Page, f.PageSize
+	} else {
+		result, e = s.Materials.Snapshot(r.Context(), f)
+	}
 	if e != nil {
 		s.materialError(w, e)
 		return

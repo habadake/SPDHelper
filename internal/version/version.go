@@ -1,7 +1,6 @@
 package version
 
-// Feature groups increment the minor version. Individual features and fixes
-// increment the patch version. Major versions are set by the project owner.
-const Current = "1.5.8"
+// Current is the application version set by the project owner.
+const Current = "1.5.13"
 
 const ReleaseDate = "2026-12-28"

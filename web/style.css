@@ -315,8 +315,32 @@ main {
   background: #fafbfd
 }
 
-.breadcrumb span:last-child {
-  color: #536880
+.breadcrumb-label {
+    white-space: nowrap;
+}
+
+#breadcrumb {
+    min-width: 0;
+    overflow: hidden;
+    color: #536880;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+#tabbar-toggle {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    background: transparent;
+    color: #536880;
+    font-size: 18px;
+}
+
+#tabbar-toggle:hover {
+    background: #eaf3fe;
+    color: var(--blue);
 }
 
 .welcome {
@@ -1725,6 +1749,10 @@ select:focus {
   white-space: nowrap;
 }
 
+.material-selection-bar .result-summary {
+    white-space: normal;
+}
+
 .material-selection-bar .export-button {
   white-space: nowrap;
 }
@@ -2109,6 +2137,49 @@ select:focus {
 .bill-dialog { width:min(95vw,1300px); max-width:95vw; }
 .bill-dialog .layout-scroll { max-height:55vh; min-height:190px; }
 
+.transit-results {
+    margin: 12px 20px;
+    font-size: 14px;
+}
+
+.transit-results summary {
+    cursor: pointer;
+    color: var(--blue);
+}
+
+.transit-results .material-change-results {
+    max-height: 20vh;
+    margin-bottom: 0;
+}
+
+/* Keep sticky cells inside the detail grid, below the dialog header and footer. */
+.purchase-order-dialog[open] {
+    display: flex;
+    flex-direction: column;
+}
+
+.purchase-order-dialog > .layout-table {
+    isolation: isolate;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    min-height: 250px;
+}
+
+.purchase-order-dialog .layout-scroll {
+    min-height: 0;
+}
+
+.purchase-order-dialog > .purchase-order-info {
+    min-height: 72px;
+    overflow: auto;
+}
+
+.purchase-order-dialog .material-dialog-header,
+.purchase-order-dialog .material-dialog-footer {
+    padding-block: 8px;
+    flex: none;
+}
+
 .tab-page > .purchase-order-filters {
   position: relative;
   z-index: 5;
@@ -2147,9 +2218,27 @@ select:focus {
 .logistics-panel .panel-heading .muted { margin-right:auto; color:#607088; }
 .logistics-panel .panel-heading button { padding:8px 18px; font-size:13px; }
 .logistics-panel .error { margin:0; padding:0 20px 12px; }
+
+.stock-classification-page {
+    display: flex;
+    flex-direction: column;
+}
+
+.stock-classification-page > .logistics-panel {
+    flex-shrink: 0;
+    overflow: visible;
+}
+
+.stock-classification-results {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 150px;
+}
+
 .stock-classification-table {
+    flex: 1 1 0;
+    min-height: 0;
   overflow: auto;
-  max-height: min(62vh, 720px);
 }
 
 .stock-classification-table table {
@@ -2185,7 +2274,15 @@ select:focus {
 .stock-classification-table thead { top: 0; }
 .stock-classification-table tfoot { bottom: 0; font-weight: 600; }
 .stock-classification-table :is(thead, tfoot) :is(th, td):first-child { background: #f1f6fc; }
-.stock-classification-pager { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 10px 14px; }
+
+.stock-classification-pager {
+    display: flex;
+    flex-shrink: 0;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 14px;
+}
 .stock-classification-pager button { padding: 6px 12px; }
 
 .logistics-filters {
@@ -2235,6 +2332,29 @@ select:focus {
   .logistics-filters .supplier-popup { width:100%; }
   .logistics-departments .dept-picker-popup { width:100%; }
   .logistics-departments .dept-picker-tools { flex-wrap:wrap; }
+}
+
+.stock-classification-filters {
+    grid-template-columns: minmax(0, 180px) minmax(0, 320px) max-content;
+    align-items: end;
+}
+
+.stock-classification-filters > button {
+    min-height: 36px;
+    padding: 8px 18px;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+@media (max-width: 660px) {
+    .stock-classification-filters {
+        grid-template-columns: minmax(0, 1fr) max-content;
+        column-gap: 12px;
+    }
+
+    .stock-classification-filters > :first-child {
+        grid-column: 1 / -1;
+    }
 }
 
 /* Let dropdowns extend beyond the scrollable filters. */

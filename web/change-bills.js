@@ -109,7 +109,21 @@ class TablePagination {
   }
 }
 class LayoutTable {
-  constructor(id, fields, actions = [], {showSelectAll = true, showFieldSettings = true, primaryButton = null, filename = "表格数据.xlsx", exportRowNumbers = false, summaryExport = null, paginationMode = "local", pageSize = 50, loadPage = null, pinnedColumns = 0, sortable = true, exportAll = null} = {}) {
+    constructor(id, fields, actions = [], {
+        showSelectAll = true,
+        showFieldSettings = true,
+        selectionButton = null,
+        primaryButton = null,
+        filename = "表格数据.xlsx",
+        exportRowNumbers = false,
+        summaryExport = null,
+        paginationMode = "local",
+        pageSize = 50,
+        loadPage = null,
+        pinnedColumns = 0,
+        sortable = true,
+        exportAll = null
+    } = {}) {
     this.id = id;
     this.setFields(fields);
     this.actions = actions;
@@ -140,6 +154,8 @@ class LayoutTable {
     this.error = el('span', 'error-message');
     if (showSelectAll) this.controls.append(selection, this.selectionSummary, this.clearSelection);
     this.controls.append(el('span', 'layout-toolbar-spacer'));
+        this.selectionButton = selectionButton;
+        if (selectionButton) this.controls.append(selectionButton);
     if (showFieldSettings) this.controls.append(settings);
     if (summaryExport) {
       this.summaryButton = el('button', 'export-button', '导出汇总');
@@ -232,6 +248,7 @@ class LayoutTable {
     this.selectAll.disabled = !this.rows.length;
     this.selectionSummary.textContent = '已选 ' + this.selected.size + ' 条';
     this.clearSelection.disabled = !this.selected.size;
+      if (this.selectionButton) this.selectionButton.disabled = !this.selected.size;
     const exportDisabled = !this.rows.length || !!this.exporting;
     if (this.exportButton) {
       this.exportButton.disabled = exportDisabled;
@@ -495,10 +512,42 @@ function changeBillRow(row) {
     maintainStatus: Object.hasOwn(changeTypes, row.maintainStatus) ? changeTypes[row.maintainStatus] : row.maintainStatus
   };
 }
+
+function changeBillDetailRow(row) {
+    const id = String(row.hosGoodsId ?? '').trim();
+    return {...row, fullGoodsId: id, hosGoodsId: id.match(/\d+$/)?.[0] ?? id};
+}
+
+function transitSelection(selected) {
+    return Array.from(selected, ({billId, explain, fullGoodsId}) => ({billId, explain, hosGoodsId: fullGoodsId}));
+}
+
+function renderTransitResults(panel, results) {
+    const counts = {成功: 0, 跳过: 0, 失败: 0};
+    const list = el('ul', 'material-change-results');
+    for (const result of results) {
+        counts[result.status]++;
+        const goods = changeBillDetailRow(result).hosGoodsId;
+        const label = [result.status, result.billId, goods && '物资 ' + goods, result.message].filter(Boolean).join(' · ');
+        list.append(el('li', result.status === '失败' ? 'error-message' : '', label));
+    }
+    const summary = Object.entries(counts).map(([key, value]) => key + ' ' + value).join('　');
+    panel.replaceChildren(el('summary', '', summary + '　查看处理结果'), list);
+    panel.open = counts.失败 > 0;
+    panel.hidden = false;
+}
 async function showChangeBill(row, {transit=false, audit=false, onChanged=()=>{}} = {}) {
   const dialog=el('dialog','material-dialog bill-dialog'),header=el('div','material-dialog-header'),footer=el('div','material-dialog-footer'),status=el('p','muted','正在加载…');
   header.append(el('h2','',(transit?'在途单据':audit?'审核申请单':'申请单明细')+' · '+row.id));
-  const grid=new LayoutTable(transit?'change-transit':'change-detail',transit?transitFields:detailFields, [], {filename:transit?'在途单据.xlsx':'申请单明细.xlsx',paginationMode:'all'});
+    const baseURL = '/api/change-bills/' + encodeURIComponent(row.id);
+    const closeTransit = transit ? el('button', 'bill-danger-button', '关闭在途单') : null;
+    const results = el('details', 'transit-results');
+    results.hidden = true;
+    const grid = new LayoutTable(transit ? 'change-transit' : 'change-detail', transit ? transitFields : detailFields, [], {
+        selectionButton: closeTransit,
+        filename: transit ? '在途单据.xlsx' : '申请单明细.xlsx',
+        paginationMode: 'all'
+    });
   const close=el('button','secondary','关闭');
   close.type='button';close.onclick=()=>dialog.close();footer.append(close);
   const review=el('textarea','bill-review-input'),reviewLabel=el('label','bill-review-label');
@@ -530,16 +579,53 @@ async function showChangeBill(row, {transit=false, audit=false, onChanged=()=>{}
   }
   approve.onclick=()=>submit('approve');
   reject.onclick=()=>submit('reject');
-  dialog.append(header,status,grid.root);
+    dialog.append(header, status);
+    if (transit) {
+        dialog.append(results);
+        closeTransit.type = 'button';
+        closeTransit.onclick = async () => {
+            if (processing || !grid.selected.size) return;
+            const rows = transitSelection(grid.selected);
+            processing = close.disabled = closeTransit.disabled = grid.root.inert = true;
+            results.hidden = true;
+            status.hidden = false;
+            status.className = 'muted';
+            status.textContent = '正在核对并处理 ' + rows.length + ' 条在途记录…';
+            let error = '';
+            try {
+                const data = await api(baseURL + '/transit-close', {
+                    method: 'POST', body: JSON.stringify({rows}), timeoutMs: 1800000
+                });
+                renderTransitResults(results, data);
+            } catch (e) {
+                error = e.status ? e.message : '未能确认全部关闭结果，请核对单据状态。';
+            }
+            grid.setRows([]);
+            status.textContent = '正在刷新在途单…';
+            try {
+                const data = await api(baseURL + '/transit');
+                grid.setRows((data || []).map(changeBillDetailRow));
+            } catch (e) {
+                error += ' 刷新失败，请重新打开在途单。' + e.message;
+            } finally {
+                status.textContent = error;
+                status.className = 'error-message';
+                status.hidden = !error;
+                processing = close.disabled = grid.root.inert = false;
+            }
+        };
+    }
+    dialog.append(grid.root);
   if(audit){dialog.append(reviewLabel);footer.append(approve,reject);}
   dialog.append(footer);document.body.append(dialog);
   dialog.oncancel=e=>{if(processing)e.preventDefault();};
   dialog.onclose=()=>dialog.remove();dialog.showModal();
   try{
-    const data=await api('/api/change-bills/'+encodeURIComponent(row.id)+'/'+(transit?'transit':'detail'));
+      const data = await api(baseURL + '/' + (transit ? 'transit' : 'detail'));
     await grid.ready;
     if(!dialog.isConnected)return;
-    grid.setRows(transit?data:data.subList);status.hidden=true;
+      grid.setRows(((transit ? data : data.subList) || []).map(changeBillDetailRow));
+      status.hidden = true;
     if(audit){
       review.value=data.review??'';
       if(String(data.status)==='20'&&data.version!=null){
@@ -553,7 +639,7 @@ async function showChangeBill(row, {transit=false, audit=false, onChanged=()=>{}
 function renderChangeBills(content) {
   const filters=el('form','bill-filters');
   const inputs={};
-  for(const [key,label] of [['id','单据ID'],['goodsInfo','产品信息'],['goodsGg','规格型号'],['fillName','制单人'],['status','状态'],['maintainStatus','变更类型'],['sFillDate','开始日期'],['eFillDate','结束日期']]){
+    for (const [key, label] of [['id', '单据ID'], ['keyword', '物资ID、名称、规格'], ['fillName', '制单人'], ['status', '状态'], ['maintainStatus', '变更类型'], ['sFillDate', '开始日期'], ['eFillDate', '结束日期']]) {
     const isSelect=key==='status'||key==='maintainStatus';
     const input=el(isSelect?'select':'input');
     if(isSelect){
@@ -569,8 +655,7 @@ function renderChangeBills(content) {
       }else{
         for(const [value,name] of Object.entries(billStatuses))input.append(new Option(name,value));
       }
-    }
-    else if(key.endsWith('Date'))input.type='date';else input.placeholder=label;
+    } else if (key.endsWith('Date')) input.type = 'date'; else input.placeholder = key === 'keyword' ? '输入关键词模糊查询' : label;
     const l=el('label');l.append(el('span','',label),input);filters.append(l);inputs[key]=input;
   }
   const search=el('button','','查询');search.type='submit';filters.append(search);
@@ -609,7 +694,7 @@ function renderChangeBills(content) {
   filters.onsubmit=e=>{
     e.preventDefault();
     if(grid.pagination.busy)return;
-    query=Object.fromEntries(Object.entries(inputs).filter(([,v])=>v.value).map(([k,v])=>[k,v.value]));
+      query = Object.fromEntries(Object.entries(inputs).filter(([, v]) => v.value.trim()).map(([k, v]) => [k, v.value.trim()]));
     grid.changePage(1);
   };
   grid.ready.then(()=>grid.changePage(1));
