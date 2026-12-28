@@ -68,6 +68,10 @@ function renderLogisticsCatalog(content) {
     ['停用',(row,b)=>change(row,b,'disable'),row=>row.flag==='1'],
     ['移除供应商',(row,b)=>change(row,b,'remove'),undefined,'bill-danger-button',row=>!row.link_id]
   ],{showSelectAll:false,pinnedColumns:1,filename:'后勤物资目录.xlsx'});
+    const create = el('button', '', '新增'), importExcel = el('button', 'secondary', 'Excel导入');
+    create.onclick = () => openCatalogEditor(content, null, kinds, () => reload(refresh, null, '新增成功'));
+    importExcel.onclick = () => openCatalogImport(content, kinds, message => reload(refresh, null, message));
+    grid.controls.prepend(create, importExcel);
   content.append(form,grid.root);
 
   function apply(page=1) {
@@ -135,9 +139,11 @@ function renderLogisticsCatalog(content) {
 }
 
 async function openCatalogEditor(content,id,kinds,onSaved) {
-  const url='/api/logistics/catalog/'+encodeURIComponent(id);
+    const creating = id === null;
+    const url = creating ? catalogInsertURL : '/api/logistics/catalog/' + encodeURIComponent(id);
   const dialog=el('dialog','material-dialog catalog-editor'),form=el('form');
-  const header=el('div','material-dialog-header'),title=el('h2','','编辑后勤物资');
+    const header = el('div', 'material-dialog-header'),
+        title = el('h2', '', creating ? '新增后勤物资' : '编辑后勤物资');
   title.id='catalog-edit-title';
   dialog.setAttribute('aria-labelledby',title.id);
   const cancel=el('button','secondary','取消'),submit=el('button','','提交');
@@ -166,12 +172,14 @@ async function openCatalogEditor(content,id,kinds,onSaved) {
     notice.textContent=error.message;
   }
   let draft;
-  try {draft=await api(url);}
+    try {
+        draft = creating ? {name: '', spec: '', unit: '', manufacturer: '', kind: '', quotes: []} : await api(url);
+    }
   catch(error){showError(error);return;}
   if(!dialog.open||!content.isConnected)return;
 
   function field(parent,key,label,control,value,required=false,limit=null) {
-    const group=el('div','filter-field'),caption=el('label','',label);
+      const group = el('div', 'filter-field'), caption = el('label', '', label + (creating && required ? ' *' : ''));
     caption.htmlFor=control.id='catalog-edit-'+key;
     control.value=value;
     control.required=required;
@@ -183,23 +191,24 @@ async function openCatalogEditor(content,id,kinds,onSaved) {
   const details=el('div','catalog-edit-fields'),kind=el('select');
   const parents=new Set(kinds.map(k=>k.parent));
   kind.append(new Option('请选择物资分类',''));
-  for(const item of kinds) {
-    const option=new Option((item.parent?'　':'')+item.name,item.id);
+    for (const item of creating ? catalogLeaves(kinds) : kinds) {
+        const option = new Option(creating ? item.label : (item.parent ? '　' : '') + item.name, item.id);
     option.disabled=parents.has(item.id);
     kind.append(option);
   }
-  field(details,'id','物资编号',el('input'),id).readOnly=true;
-  field(details,'kind','物资分类',kind,draft.kind,true);
+    if (!creating) field(details, 'id', '物资编号', el('input'), id).readOnly = true;
+    field(details, 'kind', creating ? '分类' : '物资分类', kind, draft.kind, true);
   const name=field(details,'name','名称',el('input'),draft.name,true,500);
   const spec=field(details,'spec','规格',el('input'),draft.spec,true,500);
   const unit=field(details,'unit','单位',el('input'),draft.unit,true,36);
-  const brand=field(details,'brand','品牌',el('input'),draft.brand,false,128);
-  const remark=field(details,'remark','备注',el('textarea'),draft.remark,false,255);
-  remark.rows=2;
+    const manufacturer = creating ? field(details, 'manufacturer', '厂家', el('input'), '') : null;
+    const brand = creating ? null : field(details, 'brand', '品牌', el('input'), draft.brand, false, 128);
+    const remark = creating ? null : field(details, 'remark', '备注', el('textarea'), draft.remark, false, 255);
+    if (remark) remark.rows = 2;
 
   const scroll=el('div','catalog-quote-scroll'),table=el('table','history-table');
   const head=el('thead'),tr=el('tr'),list=el('tbody');
-  for(const label of ['供应商名称','供应商报价','操作'])tr.append(el('th','',label));
+    for (const label of ['供应商名称', creating ? '价格 *' : '供应商报价', '操作']) tr.append(el('th', '', label));
   head.append(tr);
   table.append(head,list);
   scroll.append(table);
@@ -215,7 +224,8 @@ async function openCatalogEditor(content,id,kinds,onSaved) {
     input.placeholder='请输入报价';
     return input;
   }
-  const price=field(addLine,'price','报价',priceInput(),'');
+
+    const price = field(addLine, 'price', creating ? '价格 *' : '报价', priceInput(), '');
   const add=el('button','secondary','添加');
   add.type='button';
   addLine.append(add);
@@ -276,16 +286,22 @@ async function openCatalogEditor(content,id,kinds,onSaved) {
     if(saving)return;
     try {
       if(picker.value||price.value)addQuote();
+        if (creating && !quotes.length) throw new Error('请添加供应商并填写价格');
       const update={
-        revision:draft.revision,kind:kind.value,name:name.value,spec:spec.value,
-        unit:unit.value,brand:brand.value,remark:remark.value,
+          kind: kind.value, name: name.value, spec: spec.value, unit: unit.value,
+          ...(creating ? {manufacturer: manufacturer.value} : {
+              revision: draft.revision,
+              brand: brand.value,
+              remark: remark.value
+          }),
         quotes:quotes.map(q=>({supplier_id:q.supplier_id,is_default:q.is_default,price:String(Number(q.price))}))
       };
       saving=body.disabled=cancel.disabled=submit.disabled=true;
       submit.setAttribute('aria-busy','true');
       submit.textContent='提交中…';
       notice.textContent='';
-      await api(url,{method:'POST',body:JSON.stringify(update)});
+        const result = await api(url, {method: 'POST', body: JSON.stringify(update)});
+        if (creating && !result?.success) throw new Error('新增结果未知，请刷新目录核对');
       close();
       if(content.isConnected)onSaved();
     } catch(error){showError(error);}
@@ -300,4 +316,218 @@ async function openCatalogEditor(content,id,kinds,onSaved) {
   notice.textContent='';
   picker.load();
   name.focus();
+}
+
+const catalogInsertURL = '/api/logistics/catalog/items/new';
+const catalogHeaders = ['名称*', '规格*', '厂家', '单位*', '分类*', '默认供应商*', '价格*'];
+
+function catalogLeaves(kinds) {
+    const parents = new Set(kinds.map(k => k.parent)), byId = new Map(kinds.map(k => [k.id, k]));
+    return kinds.filter(k => !parents.has(k.id)).map(k => {
+        const path = [k.name], seen = new Set([k.id]);
+        for (let p = byId.get(k.parent); p && !seen.has(p.id); p = byId.get(p.parent)) {
+            seen.add(p.id);
+            path.unshift(p.name);
+        }
+        return {...k, label: path.join(' / ')};
+    });
+}
+
+function catalogImportRows(bytes) {
+    const book = XLSX.read(bytes, {type: 'array'});
+    const [header, ...rows] = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], {
+        header: 1,
+        defval: '',
+        blankrows: true
+    });
+    if (!header || catalogHeaders.some((h, i) => String(header[i]).trim().replace(/\*$/, '') !== h.replace(/\*$/, '')))
+        throw new Error('表头不匹配，请按下载模板填写');
+    const result = [];
+    rows.forEach((row, i) => {
+        const values = catalogHeaders.map((_, j) => String(row[j] ?? '').trim());
+        if (values.some(Boolean)) result.push({line: i + 2, values});
+    });
+    if (!result.length) throw new Error('模板中没有物资数据');
+    return result;
+}
+
+// 仅在展开时填充完整选项，避免每行复制整份供应商目录。
+function catalogChoiceFactory(items) {
+    const matches = new Map(), labels = new Map();
+    for (const item of items) {
+        for (const key of new Set([item.name.trim(), item.label || item.name.trim()]))
+            matches.set(key, matches.has(key) ? null : item.id);
+        labels.set(item.id, item.label || item.name);
+    }
+    for (const [id, label] of labels) if (!matches.get(label)) labels.set(id, label + '（' + id + '）');
+    return value => {
+        const select = el('select'), id = value && matches.get(value);
+        select.required = true;
+        select.append(new Option(value && !id ? '待确认：' + value : '请选择', ''));
+        if (id) select.append(new Option(labels.get(id), id, true, true));
+        select.onfocus = () => {
+            select.onfocus = null;
+            for (const [key, label] of labels) if (key !== id) select.append(new Option(label, key));
+        };
+        return select;
+    };
+}
+
+async function openCatalogImport(content, kinds, onSaved) {
+    const dialog = el('dialog', 'material-dialog catalog-editor catalog-import');
+    const header = el('div', 'material-dialog-header'), body = el('fieldset', 'catalog-edit-body');
+    const download = el('button', 'secondary', '下载模板'), upload = el('button', '', '上传'), file = el('input');
+    file.type = 'file';
+    file.accept = '.xls,.xlsx';
+    file.hidden = true;
+    const scroll = el('div', 'history-table-scroll'), table = el('table', 'history-table');
+    const head = el('thead'), titles = el('tr'), list = el('tbody');
+    for (const h of ['行号', ...catalogHeaders, '结果']) titles.append(el('th', '', h));
+    head.append(titles);
+    table.append(head, list);
+    scroll.append(table);
+    const footer = el('div', 'material-dialog-footer'), notice = el('span', 'muted', '正在读取供应商…');
+    const cancel = el('button', 'secondary', '取消'), submit = el('button', '', '确定');
+    notice.setAttribute('role', 'status');
+    header.append(el('h2', '', '后勤物资 Excel导入'));
+    body.append(download, upload, file, el('span', 'muted', '分类填写末级名称，供应商填写全称。带 * 的列必填。'), scroll);
+    footer.append(notice, cancel, submit);
+    dialog.append(header, body, footer);
+    content.append(dialog);
+    dialog.showModal();
+    let rows = [], saving = false;
+    submit.disabled = upload.disabled = true;
+
+    function close() {
+        if (!saving) {
+            dialog.close();
+            dialog.remove();
+        }
+    }
+
+    cancel.onclick = close;
+    dialog.oncancel = e => {
+        e.preventDefault();
+        close();
+    };
+    download.onclick = () => {
+        const book = XLSX.utils.book_new(), sheet = XLSX.utils.aoa_to_sheet([catalogHeaders]);
+        sheet['!cols'] = [24, 20, 28, 10, 24, 36, 14].map(wch => ({wch}));
+        XLSX.utils.book_append_sheet(book, sheet, '后勤物资');
+        XLSX.writeFile(book, '后勤物资导入模板.xlsx');
+    };
+    const category = catalogChoiceFactory(catalogLeaves(kinds));
+    let supplier;
+    try {
+        supplier = catalogChoiceFactory((await api('/api/logistics/suppliers')).suppliers);
+    } catch (error) {
+        notice.textContent = error.message;
+        return;
+    }
+    notice.textContent = '上传后可直接修改表格，确定后逐行新增';
+    upload.disabled = false;
+    upload.onclick = () => file.click();
+
+    function draw({line, values}) {
+        const tr = el('tr'), result = el('td');
+        tr.append(el('td', '', String(line)));
+        const controls = values.map((value, i) => {
+            const td = el('td'), input = i === 4 ? category(value) : i === 5 ? supplier(value) : el('input');
+            if (i !== 4 && i !== 5) input.value = value;
+            input.required = i !== 2;
+            input.setAttribute('aria-label', '第' + line + '行' + catalogHeaders[i]);
+            td.append(input);
+            tr.append(td);
+            return input;
+        });
+        tr.append(result);
+        list.append(tr);
+
+        function validate() {
+            const [name, spec, manufacturer, unit, kind, supplier_id, price] = controls.map(c => c.value.trim());
+            const bad = controls.find(c => c.required && !c.value.trim());
+            const message = bad ? '请补全' + catalogHeaders[controls.indexOf(bad)] :
+                name.length > 500 || spec.length > 500 || unit.length > 36 ? '名称、规格或单位过长' :
+                    !/^\d+(\.\d{1,4})?$/.test(price) || Number(price) > 1e9 ? '价格须为 0 至 10 亿，最多四位小数' : '';
+            result.textContent = message;
+            result.className = message ? 'error-message' : '';
+            if (message) return null;
+            return {
+                name,
+                spec,
+                manufacturer,
+                unit,
+                kind,
+                quotes: [{supplier_id, price: String(Number(price)), is_default: true}]
+            };
+        }
+
+        tr.oninput = validate;
+        validate();
+        return {controls, result, validate};
+    }
+
+    file.onchange = async () => {
+        const chosen = file.files[0];
+        if (!chosen) return;
+        file.value = '';
+        upload.disabled = submit.disabled = true;
+        notice.textContent = '正在读取文件…';
+        list.replaceChildren();
+        rows = [];
+        try {
+            rows = catalogImportRows(await chosen.arrayBuffer()).map(draw);
+            notice.textContent = chosen.name + ' · 共 ' + rows.length + ' 条';
+            submit.disabled = false;
+        } catch (error) {
+            notice.textContent = '读取失败，' + error.message;
+        } finally {
+            upload.disabled = false;
+        }
+    };
+    submit.onclick = async () => {
+        if (saving) return;
+        const pending = rows.filter(row => !row.done);
+        const data = pending.map(row => row.validate());
+        const invalid = data.indexOf(null);
+        if (invalid >= 0) {
+            notice.textContent = '请先修正表格中标记的问题';
+            pending[invalid].result.scrollIntoView({block: 'nearest'});
+            return;
+        }
+        saving = body.disabled = cancel.disabled = submit.disabled = true;
+        submit.setAttribute('aria-busy', 'true');
+        let success = 0, failed = 0, interrupted = false;
+        for (const [i, row] of pending.entries()) {
+            notice.textContent = '正在新增 ' + (i + 1) + ' / ' + pending.length;
+            row.result.textContent = '提交中…';
+            try {
+                const response = await api(catalogInsertURL, {method: 'POST', body: JSON.stringify(data[i])});
+                if (!response?.success) throw new Error('结果未知');
+                row.done = true;
+                for (const control of row.controls) control.disabled = true;
+                row.result.textContent = '新增成功';
+                success++;
+            } catch (error) {
+                failed++;
+                row.result.className = 'error-message';
+                row.result.textContent = error.message;
+                if (!error.status || error.status === 401 || error.message.includes('未能确认')) {
+                    interrupted = true;
+                    row.result.textContent += '，请先核对目录';
+                    for (const rest of pending.slice(i + 1)) rest.result.textContent = '未提交';
+                    break;
+                }
+            }
+        }
+        const remaining = pending.length - success;
+        notice.textContent = '本次成功 ' + success + ' 条，失败或待核对 ' + failed + ' 条，未提交 ' + (remaining - failed) + ' 条'
+            + (interrupted ? '。提交已暂停，请先核对目录。' : '');
+        saving = body.disabled = cancel.disabled = false;
+        cancel.textContent = '关闭';
+        submit.textContent = remaining ? '重试未完成行' : '确定';
+        submit.disabled = !remaining || interrupted;
+        submit.setAttribute('aria-busy', 'false');
+        if (success && content.isConnected) onSaved(notice.textContent);
+    };
 }

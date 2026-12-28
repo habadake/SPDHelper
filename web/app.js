@@ -3,7 +3,10 @@ const $ = id => document.getElementById(id);
 const modules = [
   { name: '工作台', groups: [{ name: '工作空间', items: [['overview', '工作台概览', '查看工作台和收藏夹'], ['spd-intranet', 'SPD内网', '打开 SPD 内网工作平台'], ['spd-supplier', 'SPD供应商', '打开 SPD 供应商平台']] }] },
   { name: '物资管理', groups: [
-    { name: '医疗耗材', items: [['goods', '耗材维护', '按耗材资料与业务状态组合筛选，支持导出全部查询结果。'], ['change-bills', '产品变更单管理', '查询和处理产品变更单']] },
+          {
+              name: '医疗耗材',
+              items: [['goods', '耗材维护', '按耗材资料与业务状态组合筛选，支持导出全部查询结果。'], ['change-bills', '产品变更单管理', '查询和处理产品变更单'], ['change-details', '产品变更明细', '按产品和生效时间查询、导出变更明细']]
+          },
     { name: '后勤物资', items: [['logistics-catalog', '后勤物资目录', '查询与维护后勤物资资料'], ['logistics-suppliers', '后勤供应商管理', '查询与维护后勤供应商资料']] }
   ] },
   { name: '采购管理', groups: [{ name: '采购业务', items: [['purchase-orders', '采购单管理', '查询采购单及明细'], ['stop', '批量停采', '批量提交停采变更'], ['transit', '关闭在途采购单', '采购单、科室申购单查询与关闭', '/spdHERPService/order/purchase/getPurchase/{bill_id} · /spdHERPService/order/purchase/closePurchaseList · /spdHERPService/applyMgr/deptBuySub/listVo/']] }] },
@@ -361,7 +364,7 @@ function renderPage(content, selected) {
   else if (selected[0] === 'logistics-catalog') renderLogisticsCatalog(content);
   else if (selected[0] === 'logistics-suppliers') renderLogisticsSuppliers(content);
   else if (selected[0] === 'purchase-orders') renderPurchaseOrders(content);
-  else if (selected[0] === 'consume') renderConsume(content); else if (selected[0] === 'exception') renderCabinetExceptions(content); else if (selected[0] === 'epc') renderEPC(content); else if (selected[0] === 'change-bills') renderChangeBills(content); else if (selected[0] === 'goods' || selected[0] === 'export') renderMaterials(content); else if (selected[0] === 'overview') renderOverview(content); else {
+  else if (selected[0] === 'consume') renderConsume(content); else if (selected[0] === 'exception') renderCabinetExceptions(content); else if (selected[0] === 'epc') renderEPC(content); else if (selected[0] === 'change-details') renderChangeDetails(content); else if (selected[0] === 'change-bills') renderChangeBills(content); else if (selected[0] === 'goods' || selected[0] === 'export') renderMaterials(content); else if (selected[0] === 'overview') renderOverview(content); else {
     const panel = el('div', 'panel'), empty = el('div', 'empty'); empty.append(el('div', 'empty-icon', '▤'), el('h2', '', '功能待开发'), el('p', '', selected[2] + '。相关脚本已归档，后续在此接入。')); panel.append(empty);
     if (selected[3]) panel.append(el('div', 'endpoint', selected[3])); content.append(panel);
   }

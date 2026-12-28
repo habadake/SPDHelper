@@ -2477,3 +2477,34 @@ select:focus {
   overflow: auto;
   font: inherit;
 }
+
+.catalog-import {
+    width: min(1400px, calc(100vw - 32px));
+}
+
+.catalog-import .catalog-edit-body > button {
+    margin-right: 12px;
+}
+
+.catalog-import .history-table :is(input,select) {
+    width: 100%;
+    min-width: 115px;
+    padding: 6px;
+}
+
+.catalog-import .history-table select {
+    min-width: 195px;
+    max-width: 285px;
+}
+
+.catalog-import .history-table td {
+    padding: 6px;
+}
+
+.catalog-import .history-table td:last-child {
+    min-width: 118px;
+}
+
+.catalog-import .history-table :invalid {
+    border-color: #c13b36;
+}

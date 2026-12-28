@@ -214,7 +214,7 @@ func (s *Server) detailRequest(w http.ResponseWriter, r *http.Request, input any
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(input) != nil {
-		detailFail(w, 400, "消耗明细请求无效")
+		detailFail(w, 400, "明细请求无效")
 		return nil, ""
 	}
 	service, ok := s.Materials.(*materials.Service)

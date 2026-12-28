@@ -104,6 +104,8 @@ func readCatalog(ctx context.Context, db *sql.DB, hosID string) (catalogData, er
 	return data, rows.Err()
 }
 
+const catalogInsertPath = "/api/logistics/catalog/items/new"
+
 func (s *Server) logisticsCatalog(w http.ResponseWriter, r *http.Request) {
 	if !s.requireSession(w, r) {
 		return
@@ -128,7 +130,7 @@ func (s *Server) logisticsCatalog(w http.ResponseWriter, r *http.Request) {
 		respond(w, 503, map[string]string{"message": "后勤数据库不可用"})
 		return
 	}
-	if id := r.PathValue("id"); id != "" {
+	if id := r.PathValue("id"); id != "" || r.URL.Path == catalogInsertPath {
 		defer func() { _ = s.Store.Update(cookie.Value, login) }()
 		s.editCatalog(w, r, login, service, profile.Data.CorpID, id)
 		return

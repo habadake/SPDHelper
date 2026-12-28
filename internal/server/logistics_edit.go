@@ -27,14 +27,15 @@ type catalogQuote struct {
 }
 
 type catalogEdit struct {
-	Revision string         `json:"revision"`
-	Kind     string         `json:"kind"`
-	Name     string         `json:"name"`
-	Spec     string         `json:"spec"`
-	Unit     string         `json:"unit"`
-	Brand    string         `json:"brand"`
-	Remark   string         `json:"remark"`
-	Quotes   []catalogQuote `json:"quotes"`
+	Manufacturer string         `json:"manufacturer,omitempty"`
+	Revision     string         `json:"revision"`
+	Kind         string         `json:"kind"`
+	Name         string         `json:"name"`
+	Spec         string         `json:"spec"`
+	Unit         string         `json:"unit"`
+	Brand        string         `json:"brand"`
+	Remark       string         `json:"remark"`
+	Quotes       []catalogQuote `json:"quotes"`
 }
 
 // Keep SPD's original objects on the server. Only editable values come from
@@ -149,7 +150,7 @@ func (edit catalogEdit) validate() error {
 		utf8.RuneCountInString(edit.Brand) > 128 || utf8.RuneCountInString(edit.Remark) > 255 {
 		return errors.New("物资字段超过允许长度")
 	}
-	if edit.Quotes == nil || edit.Revision == "" {
+	if edit.Quotes == nil {
 		return errors.New("物资编辑数据不完整，请重新打开")
 	}
 	seen := map[string]bool{}
@@ -232,7 +233,8 @@ func (src catalogSource) update(edit catalogEdit, kinds []logisticsKind, supplie
 
 func (s *Server) editCatalog(w http.ResponseWriter, r *http.Request, login *spd.Session, service *materials.Service, hosID, id string) {
 	fail := func(status int, message string) { respond(w, status, map[string]string{"message": message}) }
-	if utf8.RuneCountInString(id) > 36 || strings.TrimSpace(id) == "" || strings.ContainsAny(id, "/\\") || id == "." || id == ".." {
+	creating := id == "" && r.Method == http.MethodPost && r.URL.Path == catalogInsertPath
+	if !creating && (utf8.RuneCountInString(id) > 36 || strings.TrimSpace(id) == "" || strings.ContainsAny(id, "/\\") || id == "." || id == "..") {
 		fail(400, "无效物资编号")
 		return
 	}
@@ -244,24 +246,41 @@ func (s *Server) editCatalog(w http.ResponseWriter, r *http.Request, login *spd.
 			fail(400, "物资编辑数据格式无效")
 			return
 		}
+		if creating && (edit.Revision != "" || edit.Brand != "" || edit.Remark != "" || len(edit.Quotes) == 0) {
+			fail(400, "新增物资请填写供应商及价格，且不要提交编辑字段")
+			return
+		}
+		if !creating && (edit.Revision == "" || edit.Manufacturer != "") {
+			fail(400, "物资编辑数据异常，请重新打开")
+			return
+		}
 		if err := edit.validate(); err != nil {
 			fail(400, err.Error())
 			return
 		}
 	}
-	src, err := s.readCatalogSource(r.Context(), login, hosID, id)
-	if err != nil {
-		fail(502, "无法读取完整物资资料，请刷新后重试")
-		return
-	}
-	current := src.draft()
-	if r.Method != http.MethodPost {
-		respond(w, 200, current)
-		return
-	}
-	if current.Revision != edit.Revision {
-		fail(409, "物资资料或供应商已变化，请重新打开编辑")
-		return
+	var src catalogSource
+	endpoint := "/lmmService/lmmGoodsInfo/update"
+	if creating {
+		endpoint = "/lmmService/lmmGoodsInfo/insert"
+		src.Goods = catalogRecord{"id": "", "mfrsName": edit.Manufacturer, "made": "", "erpCode": "", "remark": "",
+			"stocUpper": "", "stocLower": "", "shelfCodes": []string{}, "lmmProvGoodsList": []catalogRecord{}}
+	} else {
+		var err error
+		src, err = s.readCatalogSource(r.Context(), login, hosID, id)
+		if err != nil {
+			fail(502, "无法读取完整物资资料，请刷新后重试")
+			return
+		}
+		current := src.draft()
+		if r.Method != http.MethodPost {
+			respond(w, 200, current)
+			return
+		}
+		if current.Revision != edit.Revision {
+			fail(409, "物资资料或供应商已变化，请重新打开编辑")
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), service.QueryTimeout)
 	defer cancel()
@@ -286,6 +305,6 @@ func (s *Server) editCatalog(w http.ResponseWriter, r *http.Request, login *spd.
 		fail(400, err.Error())
 		return
 	}
-	result, err := s.SPD.DoJSON(r.Context(), login, http.MethodPost, "/lmmService/lmmGoodsInfo/update", payload)
+	result, err := s.SPD.DoJSON(r.Context(), login, http.MethodPost, endpoint, payload)
 	catalogWriteResult(w, result, err)
 }

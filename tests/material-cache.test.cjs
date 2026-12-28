@@ -675,3 +675,21 @@ test('stock reports share filters and export all grouped rows in the requested c
   assert.deepEqual(h.exports.at(-1).body,{query_id:'stock-query'});
  }
 });
+
+test('后勤导入保留 Excel 行号、文本规格和零价格，只提供末级分类', () => {
+    const XLSX = require('../web/xlsx.full.min.js');
+    const context = vm.createContext({XLSX});
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/logistics-catalog.js'), 'utf8'), context);
+    const parse = header => {
+        const book = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([header, [], [' 纸 ', '001', '', '包', '纸张', '甲', 0]]), '物资');
+        return context.catalogImportRows(XLSX.write(book, {type: 'array', bookType: 'xlsx'}));
+    };
+    const rows = parse(['名称*', '规格*', '厂家', '单位*', '分类*', '默认供应商*', '价格*']);
+    assert.equal(rows[0].line, 3);
+    assert.deepEqual([...rows[0].values], ['纸', '001', '', '包', '纸张', '甲', '0']);
+    assert.throws(() => parse(['错误表头']), /表头/);
+    const leaves = context.catalogLeaves([{id: 'p', name: '办公'}, {id: 'k', name: '纸张', parent: 'p'}]);
+    assert.equal(leaves.length, 1);
+    assert.equal(leaves[0].label, '办公 / 纸张');
+});

@@ -614,3 +614,66 @@ function renderChangeBills(content) {
   };
   grid.ready.then(()=>grid.changePage(1));
 }
+
+function renderChangeDetails(content) {
+    const form = el('form', 'bill-filters'), inputs = {};
+    for (const [key, label, options] of [
+        ['kind', '维护类型', changeTypes], ['keyword', '产品ID、名称、规格'],
+        ['start', '生效开始日期'], ['end', '生效结束日期'], ['bill', '变更单号'], ['status', '状态', billStatuses]
+    ]) {
+        const input = el(options ? 'select' : 'input');
+        if (options) {
+            input.append(new Option('全部', ''));
+            for (const [value, name] of Object.entries(options)) input.append(new Option(name, value));
+            if (key === 'kind') input.className = 'bill-change-type';
+        } else if (key === 'start' || key === 'end') input.type = 'date';
+        else input.placeholder = key === 'keyword' ? '输入关键词模糊查询' : label;
+        const field = el('label');
+        field.append(el('span', '', label), input);
+        form.append(field);
+        inputs[key] = input;
+    }
+    const search = el('button', '', '查询'), reset = el('button', 'secondary', '重置');
+    search.type = 'submit';
+    reset.type = 'reset';
+    form.append(search, reset);
+    const url = '/api/change-details';
+    let applied = {types: changeTypes}, pending = null;
+    const grid = new LayoutTable('change-details', [
+        ['bill', '变更单ID', 130, true], ['goods', '耗材ID', 110, true], ['name', '名称', 210, true], ['spec', '规格', 170, true],
+        ['his', 'HIS编码', 140], ['platform', '省平台编码', 155], ['unit', '单位', 75], ['price', '价格', 110],
+        ['status', '状态', 85], ['kind', '维护类型', 180], ['before', '变更前', 180], ['after', '变更后', 180],
+        ['remark', '备注', 220], ['created', '制单时间', 175], ['effective', '生效时间', 175],
+        ['maker', '制单人', 110], ['reviewer', '审核人', 110], ['manufacturer', '厂家', 220], ['certificate', '注册证', 200]
+    ], [], {
+        showSelectAll: false, pinnedColumns: 4, sortable: false, paginationMode: 'server',
+        async loadPage(page, size) {
+            const query = pending || applied;
+            pending = null;
+            search.disabled = reset.disabled = true;
+            try {
+                const data = await api(url, {method: 'POST', body: JSON.stringify({...query, page, size})});
+                applied = query;
+                grid.wrap.scrollTop = 0;
+                return data;
+            } finally {
+                search.disabled = reset.disabled = false;
+            }
+        },
+        async exportAll(fields) {
+            const body = JSON.stringify({...applied, fields: fields.map(f => f.key)});
+            const stamp = new Date().toLocaleString('sv-SE').replace(/[-: ]/g, '');
+            await exportReportWithProgress(grid, url + '/export', body, `产品变更明细_${grid.pagination.total}条_${stamp}.xlsx`);
+        }
+    });
+    form.onsubmit = e => {
+        e.preventDefault();
+        if (grid.pagination.busy) return;
+        pending = {types: changeTypes};
+        for (const [key, input] of Object.entries(inputs)) pending[key] = input.value.trim();
+        grid.changePage(1);
+    };
+    form.onreset = () => queueMicrotask(() => form.requestSubmit());
+    content.append(form, grid.root);
+    grid.ready.then(() => grid.changePage(1));
+}

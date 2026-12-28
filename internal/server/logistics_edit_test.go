@@ -139,3 +139,55 @@ func TestCatalogEditValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestCatalogInsert(t *testing.T) {
+	var payload catalogRecord
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/lmmService/lmmGoodsInfo/insert" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		fmt.Fprint(w, `{"code":"0"}`)
+	}))
+	defer upstream.Close()
+	var cfg config.Config
+	cfg.SPD.BaseURL = upstream.URL
+	cfg.SPD.TimeoutSeconds = 5
+	s := Server{SPD: &spd.Client{Config: cfg}}
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	service := &materials.Service{DB: db, QueryTimeout: time.Second}
+	input := catalogEdit{Kind: "K", Name: "纸", Spec: "A4", Manufacturer: "纸厂", Unit: "包"}
+	send := func(status int) {
+		t.Helper()
+		raw, _ := json.Marshal(input)
+		r := httptest.NewRequest("POST", catalogInsertPath, bytes.NewReader(raw))
+		w := httptest.NewRecorder()
+		s.editCatalog(w, r, &spd.Session{Tag: "session"}, service, "h", "")
+		if w.Code != status {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+	}
+	send(400)
+	input.Quotes = []catalogQuote{{SupplierID: "a", Price: "0"}, {SupplierID: "b", Price: "3.1425", Default: true}}
+	mock.ExpectQuery("FROM lmm_kind_code").WithArgs("h").WillReturnRows(sqlmock.NewRows([]string{"id", "p_id", "name"}).AddRow("P", "", "办公").AddRow("K", "P", "纸张"))
+	mock.ExpectBegin()
+	mock.ExpectQuery("FROM lmm_bas_company_info").WillReturnRows(sqlmock.NewRows([]string{"id", "name"}).AddRow("a", "甲").AddRow("b", "乙"))
+	mock.ExpectCommit()
+	send(200)
+	if payload["mfrsName"] != "纸厂" || payload["goodsKind"] != "K" || !reflect.DeepEqual(payload["goodsKinds"], []any{"P", "K"}) || payload["brand"] != nil {
+		t.Fatal(payload)
+	}
+	links := payload["lmmProvGoods"].([]any)
+	if len(links) != 2 || !reflect.DeepEqual(links[1], map[string]any{"id": "", "provId": "b", "provName": "乙", "isDefault": 1.0, "price": 3.1425}) {
+		t.Fatal(links)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
