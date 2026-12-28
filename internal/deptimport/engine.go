@@ -3,6 +3,7 @@ package deptimport
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 )
 
@@ -18,13 +19,13 @@ type DepartmentResult struct {
 	TargetsUpdated int    `json:"targets_updated"`
 	NeedsReview    bool   `json:"needs_review"`
 }
+
 type Engine struct {
 	Source Source
 	API    API
-	Check  func(context.Context) error
 }
 
-func (e *Engine) Department(ctx context.Context, dept Department, p Preparation, dtos map[string]Record, progress func(string, int)) (result DepartmentResult) {
+func (e *Engine) Department(ctx context.Context, dept Department, p Preparation, maintained DepartmentMaintenance, dtos map[string]Record, progress func(string, int)) (result DepartmentResult) {
 	result = DepartmentResult{ID: dept.ID, Name: dept.Name, Status: "failed"}
 	submitted := false
 	fail := func(err error) DepartmentResult {
@@ -36,368 +37,342 @@ func (e *Engine) Department(ctx context.Context, dept Department, p Preparation,
 		}
 		return result
 	}
-	if err := e.Check(ctx); err != nil {
-		return fail(err)
-	}
-	selections := make([]Selection, 0, len(p.Goods))
-	for _, good := range p.Goods {
-		selections = append(selections, Selection{SPDID: good.SPDID, SupplierID: good.SupplierID})
-	}
-	fresh, err := e.Source.Prepare(ctx, selections)
+
+	progress("核对产品启用状态", 5)
+	fresh, err := e.Source.Recheck(ctx, p.Goods)
 	if err != nil {
 		return fail(fmt.Errorf("执行前重新核对产品状态失败"))
 	}
-	if fresh.Target.ID != p.Target.ID {
-		return fail(fmt.Errorf("请购目标信息已变化，请重新执行"))
-	}
-	result.Skipped += fresh.Disabled + fresh.Missing
-	p.Goods = fresh.Goods
-	if len(p.Goods) == 0 {
-		result.Status = "skipped"
-		result.Message = "执行前产品已全部停用或失效"
+	result.Skipped = len(p.Goods) - len(fresh)
+	if len(fresh) == 0 {
+		result.Status, result.Message = "skipped", "执行前产品已全部停用或失效"
 		return result
 	}
+	originalModes := make(map[string]string, len(p.Goods))
 	for _, good := range p.Goods {
-		if dtos[good.ID] == nil || text(dtos[good.ID]["purMode"]) != good.PurMode {
+		originalModes[good.ID] = good.PurMode
+	}
+	for _, good := range fresh {
+		if originalModes[good.ID] != good.PurMode {
 			return fail(fmt.Errorf("产品属性已变化，请刷新产品后重新执行"))
 		}
 	}
-	progress("核对请购目标与已有产品", 5)
-	targets, err := array(ctx, e.API, targetPath, Record{"id": dept.ID, "hosId": CorpID})
-	if err != nil {
-		return fail(err)
+	if maintained.DuplicateGood != "" {
+		return fail(fmt.Errorf("科室存在重复产品记录 %s，请先核对", maintained.DuplicateGood))
 	}
-	targetAllowed := false
-	for _, target := range targets {
-		if text(target["stockId"]) == p.Target.ID {
-			targetAllowed = true
-		}
-	}
-	if !targetAllowed {
-		return fail(fmt.Errorf("该科室未配置请购目标 SPD运营中心，请先在原站配置科室请购关系"))
-	}
-	existing, err := list(ctx, e.API, deptListPath, Record{"hosId": CorpID, "deptId": dept.ID, "flag": ""})
-	if err != nil {
-		return fail(err)
-	}
-	byGoods := map[string]Record{}
-	for _, record := range existing {
-		id := text(record["goodsId"])
-		if byGoods[id] != nil {
-			return fail(fmt.Errorf("科室存在重复产品记录 %s，请先核对", id))
-		}
-		byGoods[id] = record
-	}
-	wanted := map[string]Good{}
-	for _, good := range p.Goods {
-		if record := byGoods[good.ID]; record != nil && text(record["flag"]) != "1" {
+	var eligible, missing []Good
+	targetChanges := map[string]bool{}
+	for _, good := range fresh {
+		record, exists := maintained.Goods[good.ID]
+		if exists && record.Flag != "1" {
 			result.Skipped++
 			continue
 		}
-		wanted[good.ID] = good
+		eligible = append(eligible, good)
+		if !exists {
+			missing = append(missing, good)
+			continue
+		}
+		result.Existing++
+		if record.TargetID != p.Target.ID {
+			targetChanges[good.ID] = true
+		}
 	}
-	if len(wanted) == 0 {
-		result.Status = "skipped"
-		result.Message = "所选产品在该科室均已停用，不自动恢复"
+	if len(eligible) == 0 {
+		result.Status, result.Message = "skipped", "所选产品在该科室均已停用，不自动恢复"
 		return result
 	}
-	layout, err := e.Source.Layout(ctx, dept.ID)
-	if err != nil {
-		return fail(fmt.Errorf("读取科室库房或货位失败"))
-	}
-	desired := map[int]Shelf{}
-	for _, shelf := range layout.Shelves {
-		if _, ok := desired[shelf.Type]; !ok {
-			desired[shelf.Type] = shelf
+	var pending []Good
+	for _, good := range eligible {
+		if maintained.Shelved[good.ID] {
+			result.Maintained++
+		} else {
+			pending = append(pending, good)
 		}
 	}
-	neededTypes := map[int]bool{}
-	for _, good := range wanted {
-		typ := 1
-		if good.PurMode == "20" {
-			typ = 3
-		}
-		neededTypes[typ] = true
+	if len(missing) == 0 && len(targetChanges) == 0 && len(pending) == 0 {
+		result.Status, result.Message = "success", "科室产品和货位均已维护"
+		return result
 	}
-	for typ := range desired {
-		if !neededTypes[typ] {
-			delete(desired, typ)
-		}
-	}
-	for _, good := range wanted {
-		typ := 1
-		if good.PurMode == "20" {
-			typ = 3
-		}
-		if desired[typ].ID == "" {
-			return fail(fmt.Errorf("科室缺少类型 %d 的有效货位（1普通/3高值），未提交导入", typ))
-		}
-	}
-	shelfDTOs := map[string]Record{}
-	bindings := map[string][]Record{}
-	for _, warehouse := range layout.Warehouses {
-		shelves, err := array(ctx, e.API, shelfListPath, Record{"hosId": CorpID, "provId": warehouse.ID})
+
+	if len(missing) > 0 || len(targetChanges) > 0 {
+		targets, err := array(ctx, e.API, targetPath, Record{"id": dept.ID, "hosId": CorpID})
 		if err != nil {
 			return fail(err)
 		}
-		for _, shelf := range shelves {
-			shelfDTOs[text(shelf["id"])] = shelf
-		}
-		records, err := list(ctx, e.API, shelfExistingPath, Record{"hosId": CorpID, "provId": warehouse.ID, "shelfCodeIds": []string{}})
-		if err != nil {
-			return fail(err)
-		}
-		bindings[warehouse.ID] = records
-	}
-	for typ, shelf := range desired {
-		required := 0
-		for _, good := range wanted {
-			goodType := 1
-			if good.PurMode == "20" {
-				goodType = 3
-			}
-			if goodType == typ {
-				required++
-			}
-		}
-		if required == 0 {
-			continue
-		}
-		dto := shelfDTOs[shelf.ID]
-		if dto == nil || text(dto["kind"]) != "20" || text(dto["shelfType"]) != fmt.Sprint(typ) || text(dto["provId"]) != shelf.WarehouseID || text(dto["shelfCode"]) != shelf.Code {
-			return fail(fmt.Errorf("货位状态已变化，请重新执行"))
-		}
-		for _, warehouse := range layout.Warehouses {
-			if warehouse.ID == shelf.WarehouseID && warehouse.Exclusive {
-				if required > 1 {
-					return fail(fmt.Errorf("专属库房货位只能绑定一种产品，未提交导入"))
-				}
-				for _, record := range bindings[warehouse.ID] {
-					if text(record["shelfCode"]) == shelf.Code {
-						if _, ok := wanted[text(record["id"])]; !ok {
-							return fail(fmt.Errorf("专属货位已绑定其他产品，未提交导入"))
-						}
-					}
-				}
-			}
-		}
-	}
-	progress("导入科室产品", 20)
-	groups := map[string][]Record{}
-	for _, good := range p.Goods {
-		if _, ok := wanted[good.ID]; !ok {
-			continue
-		}
-		if byGoods[good.ID] != nil {
-			result.Existing++
-			continue
-		}
-		dto := dtos[good.ID]
-		if dto == nil {
-			return fail(fmt.Errorf("产品候选数据不完整"))
-		}
-		key := text(dto["isSpecialized"])
-		groups[key] = append(groups[key], dto)
-	}
-	groupKeys := []string{}
-	for key := range groups {
-		groupKeys = append(groupKeys, key)
-	}
-	sort.Strings(groupKeys)
-	for _, key := range groupKeys {
-		err = submitSelection(groups[key], func(batch []Record) error {
-			submitted = true
-			_, err := call(ctx, e.API, importPath, Record{"hosId": CorpID, "hosName": p.HospitalName, "deptId": dept.ID, "deptName": dept.Name, "hosGoodsInfos": batch, "targetDeptId4imp": p.Target.ID, "specialized": batch[0]["isSpecialized"]})
-			if err == nil {
-				result.Imported += len(batch)
-			}
-			return err
-		})
-		if err != nil {
-			return fail(err)
-		}
-	}
-	// Reload through the original page API before target/shelf maintenance.
-	current := existing
-	if result.Imported > 0 {
-		current, err = list(ctx, e.API, deptListPath, Record{"hosId": CorpID, "deptId": dept.ID, "flag": ""})
-		if err != nil {
-			return fail(err)
-		}
-	}
-	currentByID := map[string]Record{}
-	updates := []Record{}
-	for _, record := range current {
-		id := text(record["goodsId"])
-		if _, ok := wanted[id]; !ok {
-			continue
-		}
-		if text(record["flag"]) != "1" {
-			return fail(fmt.Errorf("科室产品 %s 未启用，停止维护", id))
-		}
-		currentByID[id] = record
-		if text(record["targetDeptId"]) != p.Target.ID {
-			clone := Record{}
-			for key, value := range record {
-				clone[key] = value
-			}
-			for _, key := range []string{"stocName", "filterFlag", "goodsNum", "salemanName", "salemanCode", "lbsx", "shelfCodeG", "shelfNullFlag", "price", "charging", "upperDown", "isOftenUsed", "tempKind", "generalName"} {
-				delete(clone, key)
-			}
-			clone["targetDeptId"] = p.Target.ID
-			clone["targetDeptName"] = p.Target.Name
-			updates = append(updates, clone)
-		}
-	}
-	if len(currentByID) != len(wanted) {
-		return fail(fmt.Errorf("原站未返回全部已导入科室产品，请核对导入结果"))
-	}
-	progress("设置请购目标", 45)
-	err = submitSelection(updates, func(batch []Record) error {
-		submitted = true
-		_, err := call(ctx, e.API, modifyTargetPath, batch)
-		if err == nil {
-			result.TargetsUpdated += len(batch)
-		}
-		return err
-	})
-	if err != nil {
-		return fail(err)
-	}
-	progress("维护普通与高值货位", 60)
-	// Move only selected bindings that differ from the chosen first shelf; leave other products untouched.
-	removals := []Record{}
-	correct := map[string]bool{}
-	for warehouseID, records := range bindings {
-		for _, record := range records {
-			id := text(record["id"])
-			good, ok := wanted[id]
-			if !ok {
-				continue
-			}
-			typ := 1
-			if good.PurMode == "20" {
-				typ = 3
-			}
-			shelf := desired[typ]
-			if warehouseID == shelf.WarehouseID && text(record["shelfCode"]) == shelf.Code {
-				correct[id] = true
-			} else {
-				removals = append(removals, record)
-			}
-		}
-	}
-	err = submitSelection(removals, func(batch []Record) error {
-		submitted = true
-		_, err := call(ctx, e.API, shelfDeletePath, batch)
-		return err
-	})
-	if err != nil {
-		return fail(err)
-	}
-	warehouseIDs := []string{}
-	seenWarehouses := map[string]bool{}
-	for _, shelf := range desired {
-		if !seenWarehouses[shelf.WarehouseID] {
-			seenWarehouses[shelf.WarehouseID] = true
-			warehouseIDs = append(warehouseIDs, shelf.WarehouseID)
-		}
-	}
-	sort.Strings(warehouseIDs)
-	for _, warehouseID := range warehouseIDs {
-		needsMaintenance := false
-		for id, good := range wanted {
-			typ := 1
-			if good.PurMode == "20" {
-				typ = 3
-			}
-			if !correct[id] && desired[typ].WarehouseID == warehouseID {
-				needsMaintenance = true
+		allowed := false
+		for _, target := range targets {
+			if text(target["stockId"]) == p.Target.ID {
+				allowed = true
 				break
 			}
 		}
-		if !needsMaintenance {
-			continue
+		if !allowed {
+			return fail(fmt.Errorf("该科室未配置请购目标 SPD运营中心，请先在原站配置科室请购关系"))
 		}
-		candidates, err := list(ctx, e.API, shelfGoodsPath, Record{"hosId": CorpID, "stocId": warehouseID, "goodsName": ""})
+	}
+
+	// Resolve shelves only for selected products that have no shelf in this department.
+	var shelfBatches []shelfBatch
+	if len(pending) > 0 {
+		shelfBatches, err = e.planShelves(ctx, dept.ID, pending, maintained.Occupied)
 		if err != nil {
 			return fail(err)
 		}
-		byID := map[string]Record{}
-		for _, record := range candidates {
-			byID[text(record["goodsId"])] = record
+	}
+	if len(missing) > 0 {
+		progress("导入缺少的科室产品", 20)
+		var unresolved []Good
+		for _, good := range missing {
+			if dtos[good.ID] == nil {
+				unresolved = append(unresolved, good)
+			}
 		}
-		for _, typ := range []int{1, 3} {
-			shelf := desired[typ]
-			if shelf.WarehouseID != warehouseID {
-				continue
-			}
-			batchRecords := []Record{}
-			for _, good := range p.Goods {
-				if _, ok := wanted[good.ID]; !ok || correct[good.ID] {
-					continue
-				}
-				goodType := 1
-				if good.PurMode == "20" {
-					goodType = 3
-				}
-				if goodType != typ {
-					continue
-				}
-				candidate := byID[good.ID]
-				if candidate == nil {
-					return fail(fmt.Errorf("产品 %s 未出现在库房待维护列表，请核对已有货位", good.SPDID))
-				}
-				batchRecords = append(batchRecords, candidate)
-			}
-			err = submitSelection(batchRecords, func(batch []Record) error {
-				submitted = true
-				_, err := call(ctx, e.API, shelfImportPath, Record{"stockShelfVo": shelfDTOs[shelf.ID], "stockShelfGoods": batch})
-				return err
-			})
+		if len(unresolved) > 0 {
+			records, err := hydrate(ctx, e.API, unresolved)
 			if err != nil {
 				return fail(err)
 			}
+			maps.Copy(dtos, records)
+		}
+		groups := map[string][]Record{}
+		for _, good := range missing {
+			dto := dtos[good.ID]
+			if text(dto["purMode"]) != good.PurMode {
+				return fail(fmt.Errorf("产品属性已变化，请刷新产品后重新执行"))
+			}
+			key := text(dto["isSpecialized"])
+			groups[key] = append(groups[key], dto)
+		}
+		groupKeys := make([]string, 0, len(groups))
+		for key := range groups {
+			groupKeys = append(groupKeys, key)
+		}
+		sort.Strings(groupKeys)
+		for _, key := range groupKeys {
+			batch := groups[key]
+			submitted = true
+			_, err := call(ctx, e.API, importPath, Record{"hosId": CorpID, "hosName": p.HospitalName, "deptId": dept.ID, "deptName": dept.Name, "hosGoodsInfos": batch, "targetDeptId4imp": p.Target.ID, "specialized": batch[0]["isSpecialized"]})
+			if err != nil {
+				return fail(err)
+			}
+			result.Imported += len(batch)
+		}
+		current, err := e.Source.DepartmentGoods(ctx, dept.ID, missing)
+		if err != nil {
+			return fail(fmt.Errorf("核对新增科室产品失败：%w", err))
+		}
+		for _, good := range missing {
+			if current[good.ID].Flag != "1" {
+				return fail(fmt.Errorf("数据库未确认科室产品 %s 已启用", good.SPDID))
+			}
+			if current[good.ID].TargetID != p.Target.ID {
+				targetChanges[good.ID] = true
+			}
 		}
 	}
-	progress("核对导入与货位结果", 90)
-	verified := map[string]bool{}
-	for _, warehouseID := range warehouseIDs {
-		records, err := list(ctx, e.API, shelfExistingPath, Record{"hosId": CorpID, "provId": warehouseID, "shelfCodeIds": []string{}})
+	if len(targetChanges) > 0 {
+		progress("设置请购目标", 45)
+		updates, err := e.targetUpdates(ctx, dept.ID, p.Target, targetChanges)
 		if err != nil {
 			return fail(err)
 		}
+		if len(updates) > 0 {
+			submitted = true
+			if _, err = call(ctx, e.API, modifyTargetPath, updates); err != nil {
+				return fail(err)
+			}
+			result.TargetsUpdated = len(updates)
+			var changed []Good
+			for _, good := range eligible {
+				if targetChanges[good.ID] {
+					changed = append(changed, good)
+				}
+			}
+			current, err := e.Source.DepartmentGoods(ctx, dept.ID, changed)
+			if err != nil {
+				return fail(fmt.Errorf("核对请购目标失败：%w", err))
+			}
+			for _, good := range changed {
+				if current[good.ID].Flag != "1" || current[good.ID].TargetID != p.Target.ID {
+					return fail(fmt.Errorf("请购目标尚未全部更新为 SPD运营中心"))
+				}
+			}
+		}
+	}
+
+	if len(shelfBatches) > 0 {
+		progress("维护缺少的普通与高值货位", 60)
+		warehouseGoods := map[string][]Good{}
+		for _, batch := range shelfBatches {
+			id := batch.Shelf.WarehouseID
+			warehouseGoods[id] = append(warehouseGoods[id], batch.Goods...)
+		}
+		candidates := map[string]map[string]Record{}
+		for _, batch := range shelfBatches {
+			id := batch.Shelf.WarehouseID
+			if candidates[id] == nil {
+				records, err := e.shelfCandidates(ctx, id, warehouseGoods[id])
+				if err != nil {
+					return fail(err)
+				}
+				candidates[id] = records
+			}
+			records := make([]Record, 0, len(batch.Goods))
+			for _, good := range batch.Goods {
+				records = append(records, candidates[id][good.ID])
+			}
+			submitted = true
+			if _, err := call(ctx, e.API, shelfImportPath, Record{"stockShelfVo": batch.DTO, "stockShelfGoods": records}); err != nil {
+				return fail(err)
+			}
+		}
+		progress("从数据库核对新增货位", 90)
+		bindings, err := e.Source.ShelfBindings(ctx, dept.ID, pending)
+		if err != nil {
+			return fail(fmt.Errorf("核对新增货位失败：%w", err))
+		}
+		expected := map[string]string{}
+		for _, batch := range shelfBatches {
+			for _, good := range batch.Goods {
+				expected[good.ID] = batch.Shelf.ID
+			}
+		}
+		for _, binding := range bindings {
+			if shelfID, ok := expected[binding.GoodsID]; ok && shelfID == binding.ShelfID {
+				delete(expected, binding.GoodsID)
+				result.Maintained++
+			}
+		}
+		if len(expected) > 0 {
+			return fail(fmt.Errorf("有 %d 个产品未确认维护到目标货位", len(expected)))
+		}
+	}
+	result.Status, result.Message = "success", "科室产品导入及货位维护完成"
+	return result
+}
+
+type shelfBatch struct {
+	Shelf Shelf
+	DTO   Record
+	Goods []Good
+}
+
+func (e *Engine) planShelves(ctx context.Context, deptID string, pending []Good, occupied map[string]bool) ([]shelfBatch, error) {
+	layout, err := e.Source.Layout(ctx, deptID)
+	if err != nil {
+		return nil, fmt.Errorf("读取科室库房或货位失败：%w", err)
+	}
+	groups := map[int][]Good{}
+	for _, good := range pending {
+		typ := 1
+		if good.PurMode == "20" {
+			typ = 3
+		}
+		groups[typ] = append(groups[typ], good)
+	}
+	exclusive := map[string]bool{}
+	for _, warehouse := range layout.Warehouses {
+		exclusive[warehouse.ID] = warehouse.Exclusive
+	}
+	shelves := map[int]Shelf{}
+	for _, shelf := range layout.Shelves {
+		if _, ok := shelves[shelf.Type]; !ok {
+			shelves[shelf.Type] = shelf
+		}
+	}
+	var batches []shelfBatch
+	warehouseDTOs := map[string]map[string]Record{}
+	for _, typ := range []int{1, 3} {
+		goods := groups[typ]
+		if len(goods) == 0 {
+			continue
+		}
+		shelf := shelves[typ]
+		if shelf.ID == "" {
+			return nil, fmt.Errorf("科室缺少类型 %d 的有效货位（1普通/3高值），未提交导入", typ)
+		}
+		if exclusive[shelf.WarehouseID] {
+			if len(goods) > 1 {
+				return nil, fmt.Errorf("专属库房货位只能绑定一种产品，未提交导入")
+			}
+			if occupied[shelf.ID] {
+				return nil, fmt.Errorf("专属货位已绑定其他产品，未提交导入")
+			}
+		}
+		if warehouseDTOs[shelf.WarehouseID] == nil {
+			records, err := array(ctx, e.API, shelfListPath, Record{"hosId": CorpID, "provId": shelf.WarehouseID})
+			if err != nil {
+				return nil, err
+			}
+			byID := map[string]Record{}
+			for _, record := range records {
+				byID[text(record["id"])] = record
+			}
+			warehouseDTOs[shelf.WarehouseID] = byID
+		}
+		dto := warehouseDTOs[shelf.WarehouseID][shelf.ID]
+		if text(dto["kind"]) != "20" || text(dto["shelfType"]) != fmt.Sprint(typ) || text(dto["provId"]) != shelf.WarehouseID || text(dto["shelfCode"]) != shelf.Code {
+			return nil, fmt.Errorf("货位状态已变化，请重新执行")
+		}
+		batches = append(batches, shelfBatch{Shelf: shelf, DTO: dto, Goods: goods})
+	}
+	return batches, nil
+}
+
+func (e *Engine) shelfCandidates(ctx context.Context, warehouseID string, goods []Good) (map[string]Record, error) {
+	wanted := map[string]bool{}
+	for _, good := range goods {
+		wanted[good.ID] = true
+	}
+	found := map[string]Record{}
+	err := visitPages(ctx, e.API, shelfGoodsPath, Record{"hosId": CorpID, "stocId": warehouseID, "goodsName": ""}, func(records []Record) bool {
 		for _, record := range records {
-			good, ok := wanted[text(record["id"])]
-			if !ok {
+			if id := text(record["goodsId"]); wanted[id] {
+				found[id] = record
+			}
+		}
+		return len(found) == len(wanted)
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, good := range goods {
+		if found[good.ID] == nil {
+			return nil, fmt.Errorf("产品 %s 未出现在库房待维护列表，请核对已有货位", good.SPDID)
+		}
+	}
+	return found, nil
+}
+
+func (e *Engine) targetUpdates(ctx context.Context, deptID string, target Department, wanted map[string]bool) ([]Record, error) {
+	var updates []Record
+	found := map[string]bool{}
+	err := visitPages(ctx, e.API, deptListPath, Record{"hosId": CorpID, "deptId": deptID, "flag": ""}, func(records []Record) bool {
+		for _, record := range records {
+			id := text(record["goodsId"])
+			if !wanted[id] || found[id] || text(record["flag"]) != "1" {
 				continue
 			}
-			typ := 1
-			if good.PurMode == "20" {
-				typ = 3
+			found[id] = true
+			if text(record["targetDeptId"]) == target.ID {
+				continue
 			}
-			shelf := desired[typ]
-			if warehouseID == shelf.WarehouseID && text(record["shelfCode"]) == shelf.Code {
-				verified[good.ID] = true
+			clone := maps.Clone(record)
+			for _, key := range []string{"stocName", "filterFlag", "goodsNum", "salemanName", "salemanCode", "lbsx", "shelfCodeG", "shelfNullFlag", "price", "charging", "upperDown", "isOftenUsed", "tempKind", "generalName"} {
+				delete(clone, key)
 			}
+			clone["targetDeptId"] = target.ID
+			clone["targetDeptName"] = target.Name
+			updates = append(updates, clone)
 		}
+		return len(found) == len(wanted)
+	})
+	if err != nil {
+		return nil, err
 	}
-	result.Maintained = len(verified)
-	if len(verified) != len(wanted) {
-		return fail(fmt.Errorf("有 %d 个产品未确认维护到目标货位", len(wanted)-len(verified)))
+	if len(found) != len(wanted) {
+		return nil, fmt.Errorf("原站未返回全部待更新的科室产品")
 	}
-	if len(updates) > 0 {
-		records, err := list(ctx, e.API, deptListPath, Record{"hosId": CorpID, "deptId": dept.ID, "flag": ""})
-		if err != nil {
-			return fail(err)
-		}
-		for _, record := range records {
-			if _, ok := wanted[text(record["goodsId"])]; ok && text(record["targetDeptId"]) != p.Target.ID {
-				return fail(fmt.Errorf("请购目标尚未全部更新为 SPD运营中心"))
-			}
-		}
-	}
-	result.Status = "success"
-	result.Message = "科室产品导入及货位维护完成"
-	return result
+	return updates, nil
 }

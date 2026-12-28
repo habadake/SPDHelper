@@ -2,8 +2,9 @@ package deptimport
 
 import (
 	"context"
-	"github.com/DATA-DOG/go-sqlmock"
 	"testing"
+
+	"github.com/DATA-DOG/go-sqlmock"
 )
 
 func TestPreparationFiltersDisabledAndDeduplicates(t *testing.T) {
@@ -41,5 +42,63 @@ func TestLayoutUsesRealShelfTypeAndExcludesAreas(t *testing.T) {
 	}
 	if e = mock.ExpectationsWereMet(); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestRecheckUsesFullProductIDsAndCurrentPurMode(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	source := &SQLSource{DB: db}
+	goods := []Good{
+		{ID: "g-1", SPDID: "1", SupplierID: "p", PurMode: "10"},
+		{ID: "g-2", SPDID: "2", SupplierID: "p", PurMode: "10"},
+		{ID: "g-3", SPDID: "3", SupplierID: "p", PurMode: "10"},
+	}
+	mock.ExpectQuery(`WHERE hos_id=\? AND flag='1' AND id IN \(\?,\?,\?\)`).
+		WithArgs(CorpID, "g-1", "g-2", "g-3").
+		WillReturnRows(sqlmock.NewRows([]string{"id", "prov_id", "pur_mode"}).
+			AddRow("g-1", "p", "20").
+			AddRow("g-3", "new-supplier", "10"))
+	active, err := source.Recheck(context.Background(), goods)
+	if err != nil || len(active) != 1 || active[0].SPDID != "1" || active[0].PurMode != "20" {
+		t.Fatalf("执行前产品校验结果错误: %v, %v", active, err)
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMaintenanceReadsBothTablesOnceForAllSelectedDepartments(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	source := &SQLSource{DB: db}
+	mock.ExpectQuery(`FROM dept_goods_info WHERE hos_id=\? AND dept_id IN \(\?,\?\) AND goods_id IN \(\?,\?\)`).
+		WithArgs(CorpID, "d1", "d2", "g-1", "g-2").
+		WillReturnRows(sqlmock.NewRows([]string{"dept_id", "goods_id", "flag", "target_dept_id"}).
+			AddRow("d1", "g-1", "1", "center").
+			AddRow("d2", "g-1", "0", ""))
+	mock.ExpectQuery(`(?s)JOIN stoc_shelf_goods_info.*st.dept_id IN \(\?,\?\).*b.goods_id IN \(\?,\?\) OR st.is_exclusive=1`).
+		WithArgs(CorpID, "d1", "d2", "g-1", "g-2").
+		WillReturnRows(sqlmock.NewRows([]string{"dept_id", "goods_id", "shelf_id"}).
+			AddRow("d1", "g-1", "d1-normal").
+			AddRow("d2", "g-2", "d2-high").
+			AddRow("d2", "g-other", "d2-normal"))
+	state, err := source.Maintenance(context.Background(), []string{"d1", "d2"}, []Good{{ID: "g-1"}, {ID: "g-2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state["d1"].Goods["g-1"].Flag != "1" || !state["d1"].Shelved["g-1"] || state["d1"].Shelved["g-2"] ||
+		state["d2"].Goods["g-1"].Flag != "0" || state["d2"].Shelved["g-1"] || !state["d2"].Shelved["g-2"] ||
+		state["d2"].Shelved["g-other"] || !state["d2"].Occupied["d2-normal"] {
+		t.Fatalf("未正确按科室隔离产品及货位: %#v", state)
+	}
+	if err = mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

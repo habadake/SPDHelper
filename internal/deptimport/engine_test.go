@@ -12,9 +12,64 @@ import (
 )
 
 type fakeSource struct {
-	missingHigh  bool
-	disableAfter int
-	preparations int
+	api              *fakeAPI
+	missingHigh      bool
+	disableAfter     int
+	preparations     int
+	maintenanceReads int
+}
+
+func (f *fakeSource) Maintenance(ctx context.Context, deptIDs []string, goods []Good) (map[string]DepartmentMaintenance, error) {
+	f.maintenanceReads++
+	result := map[string]DepartmentMaintenance{}
+	for _, deptID := range deptIDs {
+		departmentGoods, err := f.DepartmentGoods(ctx, deptID, goods)
+		if err != nil {
+			return nil, err
+		}
+		bindings, err := f.ShelfBindings(ctx, deptID, goods)
+		if err != nil {
+			return nil, err
+		}
+		state := DepartmentMaintenance{Goods: departmentGoods, Shelved: map[string]bool{}, Occupied: map[string]bool{}}
+		for _, binding := range bindings {
+			state.Shelved[binding.GoodsID] = true
+			state.Occupied[binding.ShelfID] = true
+		}
+		result[deptID] = state
+	}
+	return result, nil
+}
+
+func (f *fakeSource) DepartmentGoods(_ context.Context, deptID string, goods []Good) (map[string]DepartmentGood, error) {
+	f.api.mu.Lock()
+	defer f.api.mu.Unlock()
+	byID := map[string]DepartmentGood{}
+	for _, record := range f.api.depts[deptID] {
+		byID[text(record["goodsId"])] = DepartmentGood{Flag: text(record["flag"]), TargetID: text(record["targetDeptId"])}
+	}
+	result := map[string]DepartmentGood{}
+	for _, good := range goods {
+		if state, ok := byID[good.ID]; ok {
+			result[good.ID] = state
+		}
+	}
+	return result, nil
+}
+func (f *fakeSource) ShelfBindings(_ context.Context, deptID string, goods []Good) ([]ShelfBinding, error) {
+	f.api.mu.Lock()
+	defer f.api.mu.Unlock()
+	selected := map[string]bool{}
+	for _, good := range goods {
+		selected[good.ID] = true
+	}
+	var result []ShelfBinding
+	for _, record := range f.api.bindings[deptID] {
+		if id := text(record["id"]); selected[id] {
+			result = append(result, ShelfBinding{GoodsID: id, ShelfID: deptID + "-" + text(record["shelfCode"])})
+		}
+	}
+	return result, nil
 }
 
 func (f *fakeSource) Departments(context.Context) ([]Department, error) {
@@ -38,6 +93,19 @@ func (f *fakeSource) Prepare(_ context.Context, selections []Selection) (Prepara
 		}
 	}
 	return p, nil
+}
+func (f *fakeSource) Recheck(_ context.Context, goods []Good) ([]Good, error) {
+	f.preparations++
+	if f.disableAfter == 0 || f.preparations < f.disableAfter {
+		return goods, nil
+	}
+	active := []Good{}
+	for _, good := range goods {
+		if good.ID != "g-2" {
+			active = append(active, good)
+		}
+	}
+	return active, nil
 }
 func (f *fakeSource) Layout(_ context.Context, id string) (Layout, error) {
 	shelves := []Shelf{{ID: id + "-normal-first", WarehouseID: id, Code: "normal-first", Type: 1}, {ID: id + "-normal-second", WarehouseID: id, Code: "normal-second", Type: 1}, {ID: id + "-high-first", WarehouseID: id, Code: "high-first", Type: 3}}
@@ -83,9 +151,6 @@ func (a *fakeAPI) Do(_ context.Context, path string, payload any) (map[string]js
 	case shelfListPath:
 		id := text(object["provId"])
 		return response([]Record{{"id": id + "-normal-first", "provId": id, "shelfCode": "normal-first", "shelfType": 1, "kind": 20}, {"id": id + "-normal-second", "provId": id, "shelfCode": "normal-second", "shelfType": 1, "kind": 20}, {"id": id + "-high-first", "provId": id, "shelfCode": "high-first", "shelfType": 3, "kind": 20}})
-	case shelfExistingPath:
-		q := object["queryObject"].(map[string]any)
-		return paged(a.bindings[text(q["provId"])])
 	case importPath:
 		a.writes = append(a.writes, path)
 		a.imports = append(a.imports, text(object["deptId"]))
@@ -118,29 +183,6 @@ func (a *fakeAPI) Do(_ context.Context, path string, payload any) (map[string]js
 					current["targetDeptId"] = record["targetDeptId"]
 				}
 			}
-		}
-		return response(nil)
-	case shelfDeletePath:
-		a.writes = append(a.writes, path)
-		var removed []Record
-		decode(raw(payload), &removed)
-		for warehouse, bindings := range a.bindings {
-			kept := []Record{}
-			for _, binding := range bindings {
-				remove := false
-				for _, record := range removed {
-					if binding["ssgiId"] == record["ssgiId"] {
-						if text(record["id"]) == "g-9" {
-							return nil, errors.New("unselected binding deleted")
-						}
-						remove = true
-					}
-				}
-				if !remove {
-					kept = append(kept, binding)
-				}
-			}
-			a.bindings[warehouse] = kept
 		}
 		return response(nil)
 	case shelfGoodsPath:
@@ -193,8 +235,8 @@ func waitJob(t *testing.T, m *Manager, id string) Job {
 	return Job{}
 }
 func TestSequentialImportAndShelfMaintenance(t *testing.T) {
-	source := &fakeSource{}
 	api := newAPI()
+	source := &fakeSource{api: api}
 	manager := New(source)
 	request := Request{RequestID: "one", Departments: []string{"d1", "d2"}, Products: []Selection{{SPDID: "1", SupplierID: "p"}, {SPDID: "2", SupplierID: "p"}, {SPDID: "3", SupplierID: "p"}}}
 	first, err := manager.Start("owner", request, api, func(context.Context) error { return nil })
@@ -209,6 +251,9 @@ func TestSequentialImportAndShelfMaintenance(t *testing.T) {
 	if job.Status != "completed" || job.Completed != 2 || job.Disabled != 1 || job.Percent != 100 {
 		t.Fatalf("任务状态错误: %#v", job)
 	}
+	if source.maintenanceReads != 1 {
+		t.Fatalf("任务应一次读取全部科室的已有数据，实际读取 %d 次", source.maintenanceReads)
+	}
 	for _, result := range job.Results {
 		if result.Status != "success" || result.Maintained != 2 {
 			t.Fatalf("科室处理失败: %#v", result)
@@ -222,22 +267,28 @@ func TestSequentialImportAndShelfMaintenance(t *testing.T) {
 	if api.wrongShelf || len(api.imports) != 2 || api.imports[0] != "d1" || api.imports[1] != "d2" {
 		t.Fatal("未按科室顺序或货位类型执行")
 	}
-	foundOther := false
+	foundOther, foundExisting := false, false
 	for _, binding := range api.bindings["d1"] {
 		if binding["id"] == "g-9" {
 			foundOther = true
 		}
+		if binding["id"] == "g-1" {
+			if foundExisting || binding["shelfCode"] != "normal-second" {
+				t.Fatal("已维护产品被重复上架或移动")
+			}
+			foundExisting = true
+		}
 	}
-	if !foundOther {
-		t.Fatal("影响了未选中产品货位")
+	if !foundOther || !foundExisting {
+		t.Fatal("影响了原有货位")
 	}
 	if _, ok := manager.Get("other", first.ID); ok {
 		t.Fatal("其他会话可读取任务")
 	}
 }
 func TestMissingShelfDoesNotSubmitDepartmentWrites(t *testing.T) {
-	source := &fakeSource{missingHigh: true}
 	api := newAPI()
+	source := &fakeSource{api: api, missingHigh: true}
 	manager := New(source)
 	job, err := manager.Start("owner", Request{RequestID: "missing", Departments: []string{"d2"}, Products: []Selection{{SPDID: "1", SupplierID: "p"}, {SPDID: "2", SupplierID: "p"}}}, api, func(context.Context) error { return nil })
 	if err != nil {
@@ -255,8 +306,8 @@ func TestMissingShelfDoesNotSubmitDepartmentWrites(t *testing.T) {
 }
 
 func TestProductDisabledAfterJobPreparationIsSkipped(t *testing.T) {
-	source := &fakeSource{disableAfter: 2}
 	api := newAPI()
+	source := &fakeSource{api: api, disableAfter: 2}
 	manager := New(source)
 	job, err := manager.Start("owner", Request{RequestID: "disabled-later", Departments: []string{"d2"}, Products: []Selection{{SPDID: "1", SupplierID: "p"}, {SPDID: "2", SupplierID: "p"}}}, api, func(context.Context) error { return nil })
 	if err != nil {
@@ -276,8 +327,8 @@ func TestProductDisabledAfterJobPreparationIsSkipped(t *testing.T) {
 }
 
 func TestAuthenticationFailureStopsBeforeAnyWrite(t *testing.T) {
-	source := &fakeSource{}
 	api := newAPI()
+	source := &fakeSource{api: api}
 	manager := New(source)
 	job, err := manager.Start("owner", Request{RequestID: "auth", Departments: []string{"d2"}, Products: []Selection{{SPDID: "1", SupplierID: "p"}}}, api, func(context.Context) error { return errors.New("登录失效") })
 	if err != nil {
@@ -294,8 +345,8 @@ func TestAuthenticationFailureStopsBeforeAnyWrite(t *testing.T) {
 	}
 }
 func TestUncertainWriteIsNotRetried(t *testing.T) {
-	source := &fakeSource{}
 	api := newAPI()
+	source := &fakeSource{api: api}
 	api.failImport = true
 	manager := New(source)
 	job, err := manager.Start("owner", Request{RequestID: "timeout", Departments: []string{"d2"}, Products: []Selection{{SPDID: "1"}}}, api, func(context.Context) error { return nil })

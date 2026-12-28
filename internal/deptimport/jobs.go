@@ -173,28 +173,23 @@ func (m *Manager) run(item *entry, request Request, api API, check func(context.
 		job.Eligible = len(preparation.Goods)
 		job.Disabled = preparation.Disabled
 		job.Missing = preparation.Missing
-		job.Stage = "读取原站产品候选数据"
+		job.Stage = "批量读取已有科室产品及货位"
 	})
 	if len(preparation.Goods) == 0 {
 		finishError(fmt.Errorf("过滤停用或失效产品后，没有可导入产品"))
 		return
 	}
-	if err = check(ctx); err != nil {
-		finishError(err)
-		return
+	deptIDs := make([]string, 0, len(chosen))
+	for _, department := range chosen {
+		deptIDs = append(deptIDs, department.ID)
 	}
-	dtos, err := hydrate(ctx, api, preparation.Goods)
+	maintained, err := m.Source.Maintenance(ctx, deptIDs, preparation.Goods)
 	if err != nil {
-		finishError(err)
+		finishError(fmt.Errorf("批量读取已有科室产品或货位失败：%w", err))
 		return
 	}
-	for _, good := range preparation.Goods {
-		if text(dtos[good.ID]["purMode"]) != good.PurMode {
-			finishError(fmt.Errorf("产品 %s 属性已变化，请刷新后重试", good.SPDID))
-			return
-		}
-	}
-	engine := Engine{Source: m.Source, API: api, Check: check}
+	dtos := map[string]Record{}
+	engine := Engine{Source: m.Source, API: api}
 	packageSource, packageEnabled := m.Source.(PackageSource)
 	lowGoods := []Good{}
 	if packageEnabled {
@@ -215,7 +210,7 @@ func (m *Manager) run(item *entry, request Request, api API, check func(context.
 			return
 		}
 		update(func(job *Job) { job.CurrentDepartment = department.Name })
-		result := engine.Department(ctx, department, preparation, dtos, func(stage string, fraction int) {
+		result := engine.Department(ctx, department, preparation, maintained[department.ID], dtos, func(stage string, fraction int) {
 			update(func(job *Job) { job.Stage = stage; job.Percent = (i*100 + fraction) * deptWeight / (len(chosen) * 100) })
 		})
 		update(func(job *Job) {

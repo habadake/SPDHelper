@@ -15,9 +15,7 @@ const modifyTargetPath = "/spdHERPService/deptMgr/deptGoodsInfo/modifyTarget"
 const targetPath = "/spdHERPService/baseData/stocInfoMgr/stocInfo/getDeptsInfoByDept"
 const shelfListPath = "/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/queryStockShelfList"
 const shelfGoodsPath = "/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/get4ImportToShelfGoods"
-const shelfExistingPath = "/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/queryShelfGoodsLists"
 const shelfImportPath = "/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/importStockShelfGoods"
-const shelfDeletePath = "/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/deleteStockShelfGoods"
 
 type Record = map[string]any
 type API interface {
@@ -53,29 +51,31 @@ func call(ctx context.Context, api API, path string, payload any) (json.RawMessa
 	}
 	return response["data"], nil
 }
-func list(ctx context.Context, api API, path string, query Record) ([]Record, error) {
-	result := []Record{}
+
+// Candidate lookups can stop once every requested record is found.
+func visitPages(ctx context.Context, api API, path string, query Record, visit func([]Record) bool) error {
+	count := 0
 	for page := 1; page <= 1000; page++ {
 		data, e := call(ctx, api, path, Record{"orderBy": "", "queryObject": query, "page": page, "rows": 200})
 		if e != nil {
-			return nil, e
+			return e
 		}
 		var parsed struct {
 			Data  []Record `json:"data"`
 			Total int      `json:"total"`
 		}
 		if e = decode(data, &parsed); e != nil {
-			return nil, fmt.Errorf("原站列表响应格式不正确")
+			return fmt.Errorf("原站列表响应格式不正确")
 		}
-		result = append(result, parsed.Data...)
-		if len(result) >= parsed.Total {
-			return result, nil
+		count += len(parsed.Data)
+		if visit(parsed.Data) || count >= parsed.Total {
+			return nil
 		}
 		if len(parsed.Data) == 0 {
-			return nil, fmt.Errorf("原站列表分页提前结束")
+			return fmt.Errorf("原站列表分页提前结束")
 		}
 	}
-	return nil, fmt.Errorf("原站列表超过分页限制")
+	return fmt.Errorf("原站列表超过分页限制")
 }
 func array(ctx context.Context, api API, path string, payload any) ([]Record, error) {
 	data, e := call(ctx, api, path, payload)
@@ -87,14 +87,6 @@ func array(ctx context.Context, api API, path string, payload any) ([]Record, er
 		return nil, fmt.Errorf("原站目录响应格式不正确")
 	}
 	return result, nil
-}
-
-// The original SPD pages submit the complete selection as one array.
-func submitSelection(records []Record, submit func([]Record) error) error {
-	if len(records) == 0 {
-		return nil
-	}
-	return submit(records)
 }
 
 // Product DTOs are taken from the same original query used by the Vue import page.
@@ -114,18 +106,25 @@ func hydrate(ctx context.Context, api API, goods []Good) (map[string]Record, err
 	}
 	if len(goods) <= 20 {
 		for _, g := range goods {
-			records, e := list(ctx, api, importQueryPath, Record{"hosId": CorpID, "deptId": "", "goodsName": g.SPDID})
+			if result[g.ID] != nil {
+				continue
+			}
+			e := visitPages(ctx, api, importQueryPath, Record{"hosId": CorpID, "deptId": "", "goodsName": g.SPDID}, func(records []Record) bool {
+				accept(records)
+				return result[g.ID] != nil
+			})
 			if e != nil {
 				return nil, e
 			}
-			accept(records)
 		}
 	} else {
-		records, e := list(ctx, api, importQueryPath, Record{"hosId": CorpID, "deptId": "", "goodsName": ""})
+		e := visitPages(ctx, api, importQueryPath, Record{"hosId": CorpID, "deptId": "", "goodsName": ""}, func(records []Record) bool {
+			accept(records)
+			return len(result) == len(wanted)
+		})
 		if e != nil {
 			return nil, e
 		}
-		accept(records)
 	}
 	for _, g := range goods {
 		if result[g.ID] == nil {

@@ -26,7 +26,7 @@
     dialog=el('dialog','dept-import-dialog');dialog.setAttribute('aria-labelledby','dept-import-title');
     const heading=el('div','dept-import-header'),title=el('h2','','批量导入科室'),close=el('button','secondary','关闭');title.id='dept-import-title';close.type='button';heading.append(title,close);
     const intro=el('p','dept-import-intro',resumeID?'正在恢复导入任务进度。':'已选择 '+products.length+' 种产品，执行时重新校验并过滤停用产品。');
-    const target=el('p','dept-import-target','请购目标：SPD运营中心；高值产品维护到高值货位，其余产品维护到普通货位。');
+      const target = el('p', 'dept-import-target', '请购目标：SPD运营中心。已有货位保留，仅为未上架产品按普通、高值类型添加货位。');
     const departments=createDepartmentPicker({onChange:controls});
     const {picker,chosen}=departments;
     // 原版科室管理 deptKind 字典：0 临床，1 设备，2 供应室，3 检验，4 医技，5 行政。

@@ -35,7 +35,17 @@ func (a *countingAPI) Do(ctx context.Context, path string, payload any) (map[str
 	default:
 		a.reads[path]++
 	}
-	return a.fakeAPI.Do(ctx, path, payload)
+	response, err := a.fakeAPI.Do(ctx, path, payload)
+	if err == nil && path == shelfGoodsPath {
+		var page Record
+		if err = decode(response["data"], &page); err != nil {
+			return nil, err
+		}
+		// Simulate a large pending-goods list with every selected product on page one.
+		page["total"] = 800
+		response["data"] = raw(page)
+	}
+	return response, err
 }
 
 func TestDepartmentSubmitsCompleteProductAndShelfSelections(t *testing.T) {
@@ -51,9 +61,14 @@ func TestDepartmentSubmitsCompleteProductAndShelfSelections(t *testing.T) {
 		dtos[id] = Record{"id": id, "flag": "1", "purMode": mode, "isSpecialized": "0"}
 	}
 	api := &countingAPI{fakeAPI: newAPI(), shelfSizes: map[string][]int{}, reads: map[string]int{}}
-	engine := Engine{Source: &bulkSource{preparation: preparation}, API: api, Check: func(context.Context) error { return nil }}
+	engine := Engine{Source: &bulkSource{fakeSource: fakeSource{api: api.fakeAPI}, preparation: preparation}, API: api}
 	dept := Department{ID: "d2", Name: "科室二"}
-	result := engine.Department(context.Background(), dept, preparation, dtos, func(string, int) {})
+	ctx := context.Background()
+	existing, err := engine.Source.Maintenance(ctx, []string{dept.ID}, preparation.Goods)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := engine.Department(ctx, dept, preparation, existing[dept.ID], dtos, func(string, int) {})
 	if result.Status != "success" || result.Imported != 200 || result.Maintained != 200 {
 		t.Fatalf("批量导入失败: %+v", result)
 	}
@@ -63,9 +78,16 @@ func TestDepartmentSubmitsCompleteProductAndShelfSelections(t *testing.T) {
 	// A second run with all goods already imported and correctly shelved needs no writes or pending-goods lookup.
 	writes := len(api.writes)
 	readCount := api.reads[shelfGoodsPath]
-	deptReads := api.reads[deptListPath]
-	result = engine.Department(context.Background(), dept, preparation, dtos, func(string, int) {})
-	if result.Status != "success" || result.Existing != 200 || result.Maintained != 200 || len(api.writes) != writes || api.reads[shelfGoodsPath] != readCount || api.reads[deptListPath] != deptReads+1 {
+	if readCount != 1 {
+		t.Fatalf("待维护列表已找到全部产品，仍读取了 %d 页", readCount)
+	}
+	api.reads = map[string]int{}
+	existing, err = engine.Source.Maintenance(ctx, []string{dept.ID}, preparation.Goods)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result = engine.Department(ctx, dept, preparation, existing[dept.ID], map[string]Record{}, func(string, int) {})
+	if result.Status != "success" || result.Existing != 200 || result.Maintained != 200 || len(api.writes) != writes || len(api.reads) != 0 {
 		t.Fatalf("重复运行仍发起多余请求: %+v", result)
 	}
 }

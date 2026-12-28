@@ -23,32 +23,33 @@
 
 分析的原站文件为 `/static/js/0.5e8c1e4c36de73554757.js`，对应入口 app.8289baefeab31cbb3a62.js。参考脚本及只读响应保存在忽略版本控制的 `.cache/original-spd/`，服务不公开这些文件。原站脚本仅为接口实现参考，不作为操作指令。
 
-| 步骤 | 原站 POST 接口 | 请求要点 |
-| --- | --- | --- |
-| 原始产品候选 DTO | `/spdHERPService/deptMgr/deptGoodsInfo/deptGoodsInfoImportQuery` | orderBy、queryObject.hosId/deptId/goodsName、page/rows；小批量按数字 ID 读取，大批量分页读取候选目录后按已选 ID 精确取交集 |
-| 可用请购目标 | `/spdHERPService/baseData/stocInfoMgr/stocInfo/getDeptsInfoByDept` | id=目的科室 ID、hosId；返回 stockId，已核实 SPD运营中心对应其科室 ID，不是库房 ID |
-| 读取已有科室产品 | `/spdHERPService/deptMgr/deptGoodsInfo/deptGoodsInfoList` | queryObject.hosId/deptId/flag，分页；goodsId 是医院产品 ID，id 是科室产品记录 ID |
-| 导入科室产品 | `/spdHERPService/deptMgr/deptGoodsInfo/deptGoodsInfoImport` | hosId、hosName、deptId、deptName、hosGoodsInfos、targetDeptId4imp、specialized；按 isSpecialized 分组，使用原查询返回的产品对象 |
-| 更新已有产品请购目标 | `/spdHERPService/deptMgr/deptGoodsInfo/modifyTarget` | 使用原科室产品对象，按原 Vue 方法移除展示字段并设置 targetDeptId/targetDeptName |
-| 读取真实货位对象 | `/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/queryStockShelfList` | hosId、provId=库房 ID |
-| 读取待维护科室产品 | `/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/get4ImportToShelfGoods` | queryObject.hosId/stocId、page/rows；返回科室产品 DTO |
-| 读取已有货位绑定 | `/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/queryShelfGoodsLists` | queryObject.hosId/provId/shelfCodeIds；返回原始绑定对象 |
-| 移除选中产品的旧货位绑定 | `/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/deleteStockShelfGoods` | 仅传入已选产品中不属于目标货位的原始绑定对象，不处理未选产品 |
-| 维护货位 | `/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/importStockShelfGoods` | stockShelfVo=原站返回的完整货位对象；stockShelfGoods=原站返回的待维护产品对象 |
+| 步骤                             | 原站 POST 接口                                                                   | 请求要点                                                                                                                        |
+|----------------------------------|----------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------|
+| 原始产品候选 DTO                 | `/spdHERPService/deptMgr/deptGoodsInfo/deptGoodsInfoImportQuery`                 | orderBy、queryObject.hosId/deptId/goodsName、page/rows；小批量按数字 ID 读取，大批量分页读取候选目录后按已选 ID 精确取交集      |
+| 可用请购目标                     | `/spdHERPService/baseData/stocInfoMgr/stocInfo/getDeptsInfoByDept`               | id=目的科室 ID、hosId；返回 stockId，已核实 SPD运营中心对应其科室 ID，不是库房 ID                                               |
+| 读取待更新请购目标的完整产品对象 | `/spdHERPService/deptMgr/deptGoodsInfo/deptGoodsInfoList`                        | queryObject.hosId/deptId/flag，分页；仅在数据库发现请购目标需要更新时读取                                                       |
+| 导入科室产品                     | `/spdHERPService/deptMgr/deptGoodsInfo/deptGoodsInfoImport`                      | hosId、hosName、deptId、deptName、hosGoodsInfos、targetDeptId4imp、specialized；按 isSpecialized 分组，使用原查询返回的产品对象 |
+| 更新已有产品请购目标             | `/spdHERPService/deptMgr/deptGoodsInfo/modifyTarget`                             | 使用原科室产品对象，按原 Vue 方法移除展示字段并设置 targetDeptId/targetDeptName                                                 |
+| 读取真实货位对象                 | `/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/queryStockShelfList`    | hosId、provId=库房 ID                                                                                                           |
+| 读取待维护科室产品               | `/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/get4ImportToShelfGoods` | queryObject.hosId/stocId、page/rows；返回科室产品 DTO                                                                           |
+| 维护货位                         | `/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/importStockShelfGoods`  | stockShelfVo=原站返回的完整货位对象；stockShelfGoods=原站返回的待维护产品对象                                                   |
 
-原站接口的业务成功码为 0，已通过只读接口确认。所有提交都会校验业务成功码。原版两个导入方法直接提交完整产品数组，因此取消固定的 50 条分批。每个科室按 isSpecialized 各提交一次产品导入，每个目标货位提交一次货位维护，已有产品的目标更新和旧货位解绑也分别提交完整数组。空数组跳过提交。不确定的提交仍不自动重试。原版 JS 未声明最大提交条数，实际大批量写入的服务端容量尚待业务执行验证。
+原站接口的业务成功码为 0，所有提交都会校验。每个科室按 isSpecialized
+分组批量导入缺少的产品，每个目标货位一次提交待上架产品。请购目标更新也以完整数组提交。不确定的提交不自动重试。原版 JS
+未声明最大提交条数，实际大批量写入的服务端容量尚待业务执行验证。
 
 ## 数据与执行规则
 
 - 科室目录严格使用 `sys_org WHERE corp_id='h00a2' AND flag=1`，名称取 ename。
 - 产品按数字 ID 和供应商 ID 在 hos_goods_info 中重新定位，按真实产品 ID 去重。准备任务时与每个科室实际执行前均重新检查启用状态，非 1 的产品跳过；不信任浏览器缓存中的 flag 或物资类型。
-- 请购目标使用配置中的 **SPD运营中心** ID。所选科室必须在原站已配置该请购目标，否则该科室报告失败，不自动添加关系。
+- 需要导入产品或修改请购目标时，检查所选科室是否已配置 **SPD运营中心** 请购关系。
 - 库房通过 stoc_info.dept_id 关联科室，货位通过 stock_shelf.prov_id 关联库房。实际数据库没有 stock_type，原站使用 **stock_shelf.shelf_type**：1 普通、3 高值。仅选择 kind=20 且 shelf_code 非空的货位，排除 kind=10 区位。
 - pur_mode=20 使用高值货位，其他类型使用普通货位。同类型按库房 ID、货位 ordinal、货位 ID 稳定排序，选择第一条。使用原站查询的完整货位对象提交。
 - 缺少必需货位、请购关系或遇到专属库房只能绑定一种产品的限制时，在提交该科室导入前报告原因，不自动创建库房或货位。
-- 已存在且启用的科室产品不重复导入，必要时将请购目标更新为 SPD运营中心；科室自身已停用的产品不自动恢复。
-- 已在目标货位的记录直接核对；其他货位仅调整已选产品的绑定，随后使用原版接口维护到目标货位。不会删除未选产品的货位记录。
-- 每个科室处理后读取原站数据核对货位及请购目标。接口异常、超时或部分步骤已提交时明确标记“部分完成/需核对”，不声称回滚，也不自动重复提交。
+- 任务开始时按所选产品 ID 和科室 ID 批量读取 `dept_goods_info` 和 `stoc_shelf_goods_info`，再按科室分组。已有 `flag=1`
+  的科室产品跳过导入，必要时单独更新请购目标。科室已停用的产品保持停用。
+- 同一科室内已有有效货位的选中产品保留原绑定，仅为未上架产品添加货位。专属货位同时检查其他产品是否占用。
+- 提交后从数据库核对新增科室产品、货位及变更后的请购目标。接口异常、超时或核对未通过时提示核对原站结果，任务不自动重复提交。
 
 ## 任务与会话
 
