@@ -930,6 +930,27 @@ test('用户角色表固定字段，本地翻页并导出选中用户或全部�
     assert.deepEqual(downloads[0].rows[0], ['序号', '用户编码', '用户名称', '科室名称', '角色一']);
     assert.deepEqual(downloads[0].rows[1], [1, '0000', '用户0', '示例科室', '是']);
     assert.equal(downloads[0].rows[2][4], '否');
+    const selection = title => page.querySelectorAll('label')
+        .find(label => label.children[1]?.textContent === title).children[0];
+    const pageSelect = selection('全选本页');
+    const allSelect = selection('全选全部');
+    pageSelect.checked = true;
+    pageSelect.onchange();
+    assert.equal(allSelect.indeterminate, true);
+    allSelect.checked = true;
+    allSelect.onchange();
+    assert.equal(allSelect.checked, true);
+    assert.equal(allSelect.indeterminate, false);
+    assert.equal(button('批量设置角色').disabled, false);
+    button('下一页').onclick();
+    assert.equal(tableRows()[0].querySelectorAll('input')[0].checked, true);
+    assert.equal(pageSelect.checked, true);
+    await button('导出选中内容').onclick();
+    assert.deepEqual(downloads.pop().rows, downloads[0].rows);
+    allSelect.checked = false;
+    allSelect.onchange();
+    assert.equal(button('批量设置角色').disabled, true);
+    button('首页').onclick();
     const selectFirst = () => {
         const checkbox = tableRows()[0].querySelectorAll('input')[0];
         checkbox.checked = true;
@@ -942,12 +963,19 @@ test('用户角色表固定字段，本地翻页并导出选中用户或全部�
     const search = page.querySelectorAll('input').find(el => el.placeholder === '搜索用户名称、编码或科室');
     search.value = '无匹配';
     search.oninput();
+    assert.equal(allSelect.disabled, true);
     await button('导出选中内容').onclick();
     assert.deepEqual(downloads[1].rows.slice(1).map(row => row[1]), ['0000', '0050']);
     button('清空选择').onclick();
     assert.equal(button('导出').disabled, true);
     search.value = '用户50';
     search.oninput();
+    allSelect.checked = true;
+    allSelect.onchange();
+    await button('导出选中内容').onclick();
+    assert.deepEqual(downloads.pop().rows.slice(1), [[1, '0050', '用户50', '示例科室', '是']]);
+    allSelect.checked = false;
+    allSelect.onchange();
     await button('导出').onclick();
     assert.deepEqual(downloads[2].rows.slice(1), [[1, '0050', '用户50', '示例科室', '是']]);
     assert.deepEqual(requests, ['/api/user-roles', '/api/user-roles/users']);

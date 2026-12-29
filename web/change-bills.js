@@ -112,6 +112,7 @@ class LayoutTable {
     constructor(id, fields, actions = [], {
         showSelectAll = true,
         selectPageOnly = false,
+        selectAcrossPages = false,
         showFieldSettings = true,
         showExport = true,
         selectionButton = null,
@@ -156,6 +157,22 @@ class LayoutTable {
     };
     const selection = el('label', 'selection-toggle');
         selection.append(this.selectAll, el('span', '', selectPageOnly ? '全选本页' : '全选'));
+        if (showSelectAll) this.controls.append(selection);
+        if (showSelectAll && selectPageOnly && selectAcrossPages) {
+            const allRowsSelection = el('label', 'selection-toggle');
+            this.selectAllRows = el('input', 'selection-checkbox');
+            this.selectAllRows.type = 'checkbox';
+            this.selectAllRows.title = '选择当前筛选结果的全部记录（跨页）';
+            this.selectAllRows.onchange = () => {
+                for (const row of this.rows) {
+                    if (this.selectAllRows.checked) this.selected.add(row);
+                    else this.selected.delete(row);
+                }
+                this.render();
+            };
+            allRowsSelection.append(this.selectAllRows, el('span', '', '全选全部'));
+            this.controls.append(allRowsSelection);
+        }
     this.selectionSummary = el('span', 'selection-summary');
     this.clearSelection = el('button', 'secondary', '清空选择');
     this.clearSelection.type = 'button';
@@ -164,7 +181,7 @@ class LayoutTable {
     settings.type = 'button';
     settings.onclick = async () => { await this.ready; this.showSettings(); };
     this.error = el('span', 'error-message');
-    if (showSelectAll) this.controls.append(selection, this.selectionSummary, this.clearSelection);
+        if (showSelectAll) this.controls.append(this.selectionSummary, this.clearSelection);
     this.controls.append(el('span', 'layout-toolbar-spacer'));
         this.selectionButton = selectionButton;
         if (selectionButton) this.controls.append(selectionButton);
@@ -273,6 +290,12 @@ class LayoutTable {
       this.selectAll.checked = selectable.length > 0 && count === selectable.length;
       this.selectAll.indeterminate = count > 0 && count < selectable.length;
       this.selectAll.disabled = !selectable.length;
+      if (this.selectAllRows) {
+          const selectedCount = this.rows.filter(row => this.selected.has(row)).length;
+          this.selectAllRows.checked = this.rows.length > 0 && selectedCount === this.rows.length;
+          this.selectAllRows.indeterminate = selectedCount > 0 && selectedCount < this.rows.length;
+          this.selectAllRows.disabled = !this.rows.length;
+      }
     this.selectionSummary.textContent = '已选 ' + this.selected.size + ' 条';
     this.clearSelection.disabled = !this.selected.size;
       if (this.selectionButton) this.selectionButton.disabled = !this.selected.size;

@@ -77,7 +77,7 @@ function renderUserRoles(content) {
         ['userCode', '用户编码', 150, true], ['ename', '用户名称', 190], ['orgName', '科室名称', 250]
     ];
     const grid = new LayoutTable(null, userFields, [['编辑角色', user => edit([user])]], {
-        selectPageOnly: true, selectionButton: batch, showFieldSettings: false,
+        selectPageOnly: true, selectAcrossPages: true, selectionButton: batch, showFieldSettings: false,
         pinnedColumns: userFields.length, sortable: false,
         exportAll: exportUserRoles
     });
