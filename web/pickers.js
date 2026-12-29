@@ -148,13 +148,21 @@ function createReportDepartmentField(id,onChange,title='科室',loadOptions=()=>
   return {...departments,group,load};
 }
 
-function createDepartmentPicker({dropdown = false, single = false, id, allowAll = false, onChange} = {}) {
+function createDepartmentPicker({
+                                    dropdown = false,
+                                    floating = false,
+                                    single = false,
+                                    id,
+                                    allowAll = false,
+                                    emptyLabel = '全部科室（可多选）',
+                                    onChange
+                                } = {}) {
     if (single) return createSingleDepartmentPicker({id, allowAll, onChange});
   const chosen=new Set();
   let options=null, matches=[], disabled=false;
   const picker=el('div','dept-picker'),toggle=el('button','dept-picker-toggle','请选择科室（可多选）');
   toggle.type='button';
-  toggle.setAttribute('aria-expanded','true');
+    toggle.setAttribute('aria-expanded', String(!dropdown));
   const popup=el('div','dept-picker-popup'),search=el('input');
   search.placeholder='输入科室名称或编码缩小范围';
   search.maxLength=200;
@@ -169,7 +177,19 @@ function createDepartmentPicker({dropdown = false, single = false, id, allowAll 
   list.setAttribute('aria-label','科室列表');
   popup.append(search,selectionTools,list);
   picker.append(toggle,popup);
+    if (floating) {
+        popup.popover = 'auto';
+        toggle.popoverTargetElement = popup;
+        search.autofocus = true;
+        popup.addEventListener('beforetoggle', event => {
+            toggle.setAttribute('aria-expanded', String(event.newState === 'open'));
+        });
+    }
   function expand(open) {
+      if (floating) {
+          popup.togglePopover(open);
+          return;
+      }
     popup.hidden=!open;
     toggle.setAttribute('aria-expanded',String(open));
   }
@@ -184,7 +204,7 @@ function createDepartmentPicker({dropdown = false, single = false, id, allowAll 
     if(dropdown) {
       const names=(options||[]).filter(item=>chosen.has(item.id)).map(item=>item.name);
       toggle.title=names.join('、');
-      toggle.textContent=names.length>1?'已选 '+names.length+' 个科室':names[0]||'全部科室（可多选）';
+        toggle.textContent = names.length > 1 ? '已选 ' + names.length + ' 个科室' : names[0] || emptyLabel;
     }
   }
   function renderList() {
@@ -209,7 +229,11 @@ function createDepartmentPicker({dropdown = false, single = false, id, allowAll 
     if(!matches.length)list.append(el('div','supplier-empty',options?'没有匹配的科室':'正在读取科室目录…'));
     sync();
   }
-  toggle.onclick=()=>{expand(popup.hidden);if(dropdown&&!popup.hidden)search.focus();};
+
+    if (!floating) toggle.onclick = () => {
+        expand(popup.hidden);
+        if (dropdown && !popup.hidden) search.focus();
+    };
   search.addEventListener('input',renderList);
   all.onchange=()=>{
     for(const department of matches){
@@ -221,14 +245,21 @@ function createDepartmentPicker({dropdown = false, single = false, id, allowAll 
   };
   clear.onclick=()=>{chosen.clear();renderList();onChange?.();};
   if(dropdown) {
-    expand(false);
     picker.addEventListener('keydown',event=>{
-      if(event.key==='Escape'){expand(false);toggle.focus();}
+        if (!floating && event.key === 'Escape') {
+            expand(false);
+            toggle.focus();
+        }
       if(event.key==='Enter'&&event.target===search)event.preventDefault();
     });
-    picker.addEventListener('focusout',()=>{
-      setTimeout(()=>{if(!picker.contains(document.activeElement))expand(false);},0);
-    });
+      if (!floating) {
+          expand(false);
+          picker.addEventListener('focusout', () => {
+              setTimeout(() => {
+                  if (!picker.contains(document.activeElement)) expand(false);
+              }, 0);
+          });
+      }
   }
   renderList();
   return {

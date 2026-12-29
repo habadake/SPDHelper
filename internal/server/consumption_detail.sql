@@ -25,8 +25,7 @@ SELECT SUBSTRING_INDEX(t.hos_goods_id, '-', -1) AS goods_id, t.hos_goods_name AS
        CASE t.pur_mode WHEN 10 THEN '低值' WHEN 15 THEN '低值' WHEN 16 THEN '单元包'
             WHEN 20 THEN '高值' WHEN 25 THEN '高值' WHEN 60 THEN '试剂' ELSE '其他' END AS mode,
        IF(g.charging = 1, '是', '否') AS charging, t.prov_name AS supplier,
-       DATE(t.expdt_end_date) AS expiry, t.batch_code AS batch, t.certificate_code AS certificate,
-       g.icd_code AS icd_code, t.batch_id AS delivery, IF(t.normal_contract_id IS NULL, '否', '是') AS volume,
+       DATE(t.expdt_end_date) AS expiry, t.batch_code AS batch, t.certificate_code AS certificate, g.icd_code AS icd_code, g.hit_code AS platform_code, g.erp_code AS his_code, t.batch_id AS delivery, IF (t.normal_contract_id IS NULL, '否', '是') AS volume,
        su.patient_id AS record_no, p.cname AS patient_name
 FROM (/* keys */) page
 JOIN hos_out_un_balance t ON t.id = CONVERT(page.row_id USING utf8)

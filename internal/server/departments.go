@@ -112,9 +112,13 @@ func (s *Server) departments(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if d.Kind != "0" && d.Kind != "4" && (d.Kind == "" || d.Kind != kind) {
-		fail(400, "请选择临床或医技")
-		return
+	switch d.Kind {
+	case "0", "1", "2", "3", "4", "5":
+	default:
+		if d.Kind == "" || d.Kind != kind {
+			fail(400, "请选择有效的科室类型")
+			return
+		}
 	}
 	if d.ERP != "" {
 		var duplicate bool

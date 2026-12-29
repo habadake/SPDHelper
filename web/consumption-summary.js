@@ -1,5 +1,14 @@
 'use strict';
 
+const consumptionCodeColumns = [['platform_code', '省平台编码', 155], ['his_code', 'HIS编码', 140]];
+const consumptionColumnOrderMigration = {
+    version: 1,
+    apply(order) {
+        const codes = consumptionCodeColumns.map(([key]) => key);
+        return order.filter(key => !codes.includes(key)).flatMap(key => key === 'icd_code' ? [key, ...codes] : [key]);
+    }
+};
+
 function previousFinancialMonth(today = new Date()) {
   // The 10th is still in progress. Its financial month closes at midnight.
   const year = today.getFullYear(), month = today.getMonth() - (today.getDate() <= 10 ? 1 : 0);
@@ -101,9 +110,15 @@ function renderConsumptionReport(content,detail) {
     ['amount','总金额',120],['mode','采购模式',110],['charging','是否计费',100],
     ['second_kind','产品二级分类',170],['third_kind','产品三级分类',170],
     ['supplier','供应商',220],['certificate','注册证号',205],['icd_code','医保编码(27位)',245],
+      ...consumptionCodeColumns,
     ['manufacturer','生产厂家',220],['kind18','是否十八类管控耗材',170],
     ['kind18_content','十八类具体项',165],['volume','是否带量',100],['finance_classify','分类方式',130]
-  ],[],{showSelectAll:false,filename:consumptionSummaryFilename,exportRowNumbers:true});
+  ], [], {
+      showSelectAll: false,
+      filename: consumptionSummaryFilename,
+      exportRowNumbers: true,
+      orderMigration: consumptionColumnOrderMigration
+  });
   const rangeLabel=el('span','muted'), totals=el('span','result-summary');
   totals.setAttribute('role','status');
   grid.controls.prepend(rangeLabel,totals);
@@ -188,10 +203,11 @@ function createConsumptionDetailGrid(queryID) {
     ['amount','总金额',120],['bill','单据号',205],['supplier','供应商',220],
     ['manufacturer','生产厂家',220],['second_kind','产品二级分类',170],['third_kind','产品三级分类',170],
     ['mode','采购模式',110],['charging','是否收费',100],['expiry','有效期',120],['batch','批号',135],
-    ['certificate','注册证号',205],['icd_code','医保编码(27位)',255],['delivery','配送单号',175],
-    ['volume','是否带量',105]
+      ['certificate', '注册证号', 205], ['icd_code', '医保编码(27位)', 255], ...consumptionCodeColumns,
+      ['delivery', '配送单号', 175], ['volume', '是否带量', 105]
   ],[],{
     showSelectAll:false,pinnedColumns:4,sortable:false,paginationMode:'server',
+      orderMigration: consumptionColumnOrderMigration,
     async loadPage(page,page_size) {
       const query_id=queryID();
       if(!query_id)return {rows:[],total:0};

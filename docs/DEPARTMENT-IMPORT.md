@@ -36,9 +36,8 @@ ID）、branchGoodsId（定义对应的院区产品 ID）。原站页面模块�
 | 读取待维护科室产品               | `/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/get4ImportToShelfGoods` | queryObject.hosId/stocId、page/rows；返回科室产品 DTO                                                                           |
 | 维护货位                         | `/spdHERPService/baseData/stocInfoMgr/stocShelfGoodsInfo/importStockShelfGoods`  | stockShelfVo=原站返回的完整货位对象；stockShelfGoods=原站返回的待维护产品对象                                                   |
 
-原站接口的业务成功码为 0，所有提交都会校验。每个科室按 isSpecialized
-分组批量导入缺少的产品，每个目标货位一次提交待上架产品。请购目标更新也以完整数组提交。不确定的提交不自动重试。原版 JS
-未声明最大提交条数，实际大批量写入的服务端容量尚待业务执行验证。
+原站接口的业务成功码为 0，所有提交都会校验。缺少的科室产品按 isSpecialized 分组，每组每批最多提交 50
+个产品。待上架产品按目标货位分组，每个货位每批最多提交 50 个产品。请购目标更新以完整数组提交。不确定的提交不自动重试。
 
 ## 数据与执行规则
 

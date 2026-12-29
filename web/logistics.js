@@ -77,6 +77,7 @@ function renderLogistics(content) {
     ['10','采购入库'],['30','手工入库'],['-10','退货出库'],
     ['-20','领用出库'],['-21','领用出库（无请领）'],['40','退还入库']
   ]);
+    type.className = 'logistics-document-type';
   const start=field('start_date','开始日期',el('input')),end=field('end_date','结束日期',el('input'));
   start.type=end.type='date';
   start.required=end.required=true;

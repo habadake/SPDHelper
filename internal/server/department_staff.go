@@ -29,13 +29,12 @@ type staffTarget struct {
 }
 
 func (s *Server) hasOriginalMenu(ctx context.Context, login *spd.Session, userID, directory string) (bool, error) {
-	path := "/platformService/permission/menuPageviewItemsConfig/getUserMenusByProjectCode/" + url.PathEscape(s.SPD.Config.SPD.AppCode) + "/" + url.PathEscape(userID)
-	result, err := s.SPD.DoJSON(ctx, login, http.MethodGet, path, nil)
 	var menus []struct {
 		Directory string `json:"directory"`
 	}
-	if err != nil || strings.Trim(string(result["code"]), `"`) != "0" || json.Unmarshal(result["data"], &menus) != nil {
-		return false, errors.New("无法核对原站菜单权限")
+	err := s.readOriginalMenus(ctx, login, userID, &menus)
+	if err != nil {
+		return false, err
 	}
 	for _, menu := range menus {
 		if strings.TrimSuffix(menu.Directory, ".vue") == directory {
@@ -43,6 +42,15 @@ func (s *Server) hasOriginalMenu(ctx context.Context, login *spd.Session, userID
 		}
 	}
 	return false, nil
+}
+
+func (s *Server) readOriginalMenus(ctx context.Context, login *spd.Session, userID string, menus any) error {
+	path := "/platformService/permission/menuPageviewItemsConfig/getUserMenusByProjectCode/" + url.PathEscape(s.SPD.Config.SPD.AppCode) + "/" + url.PathEscape(userID)
+	result, err := s.SPD.DoJSON(ctx, login, http.MethodGet, path, nil)
+	if err != nil || strings.Trim(string(result["code"]), `"`) != "0" || json.Unmarshal(result["data"], menus) != nil {
+		return errors.New("无法核对原站菜单权限")
+	}
+	return nil
 }
 
 func (s *Server) staffList(ctx context.Context, login *spd.Session, orgID *string) ([]staffMember, error) {

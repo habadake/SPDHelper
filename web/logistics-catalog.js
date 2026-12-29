@@ -50,7 +50,8 @@ function renderLogisticsCatalog(content) {
   keyword.placeholder='输入物资 ID、名称或规格';
   const supplier=createLogisticsSupplierPicker('catalog-',{onChange:()=>apply()});
   fields.append(supplier.group);
-  const kind=field('kind','分类',el('select')),flag=field('flag','是否启用',el('select'));
+    const kind = field('kind', '分类', el('select', 'full-width-select')),
+        flag = field('flag', '是否启用', el('select'));
   kind.append(new Option('全部',''));
   flag.append(new Option('全部',''),new Option('是','1'),new Option('否','0'));
 
@@ -188,7 +189,8 @@ async function openCatalogEditor(content,id,kinds,onSaved) {
     parent.append(group);
     return control;
   }
-  const details=el('div','catalog-edit-fields'),kind=el('select');
+
+    const details = el('div', 'catalog-edit-fields'), kind = el('select', 'full-width-select');
   const parents=new Set(kinds.map(k=>k.parent));
   kind.append(new Option('请选择物资分类',''));
     for (const item of creating ? catalogLeaves(kinds) : kinds) {
