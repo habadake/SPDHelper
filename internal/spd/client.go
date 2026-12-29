@@ -22,6 +22,8 @@ import (
 	"nimaime/spdhelper/internal/config"
 )
 
+const DefaultUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"
+
 var ErrAuth = errors.New("SPD 鉴权失败")
 var ErrUnavailable = errors.New("SPD 服务不可用或响应不符合预期")
 
@@ -149,7 +151,7 @@ func (c *Client) do(ctx context.Context, h *http.Client, method, path string, pa
 		return nil, nil, e
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "Mozilla/5.0 SPDHelper/1.0")
+	req.Header.Set("User-Agent", DefaultUserAgent)
 	if login {
 		req.Header.Set("X-JS-LICENSE", "login")
 		req.Header.Set("project-code", c.Config.SPD.ProjectCode)

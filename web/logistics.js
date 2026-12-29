@@ -14,33 +14,20 @@ function createLogisticsSupplierPicker(prefix,options={}) {
   });
 }
 
-// Align the decimal strings returned by SQL before adding, including signed returns.
-function addLogisticsDecimals(left, right) {
-  if (left === '' && right === '') return '';
-  const [a, af = ''] = (left || '0').split('.');
-  const [b, bf = ''] = (right || '0').split('.');
-  const scale = Math.max(af.length, bf.length);
-  const sum = BigInt(a + af.padEnd(scale, '0')) + BigInt(b + bf.padEnd(scale, '0'));
-  if (!scale) return String(sum);
-  const digits = String(sum < 0n ? -sum : sum).padStart(scale + 1, '0');
-  const fraction = digits.slice(-scale).replace(/0+$/, '');
-  return (sum < 0n ? '-' : '') + digits.slice(0, -scale) + (fraction ? '.' + fraction : '');
-}
-
 function prepareLogisticsSummary(fields, rows) {
   const columns = fields.filter(f => !['id', 'in_stock_kind', 'audit_date'].includes(f.key));
   if (!columns.length) throw new Error('请在字段设置中勾选至少一个汇总字段');
   const groups = new Map();
   for (const row of rows) {
-    const price = addLogisticsDecimals('', String(row.in_price ?? ''));
+      const price = addDecimalStrings('', String(row.in_price ?? ''));
     const key = JSON.stringify([row.dept_name, row.receiver ?? '', row.goods_id, price, row.prov_name]);
     let total = groups.get(key);
     if (!total) {
       total = {...row, in_price:price, qty:'', amount:''};
       groups.set(key, total);
     }
-    total.qty = addLogisticsDecimals(total.qty, String(row.qty ?? ''));
-    total.amount = addLogisticsDecimals(total.amount, String(row.amount ?? ''));
+      total.qty = addDecimalStrings(total.qty, String(row.qty ?? ''));
+      total.amount = addDecimalStrings(total.amount, String(row.amount ?? ''));
   }
   return {fields:columns, rows:[...groups.values()]};
 }
@@ -93,7 +80,7 @@ function renderLogistics(content) {
     ['kind_name','分类',120],['prov_name','供应商',220],['qty','数量',100],['in_price','单价',110],['amount','金额',125]
   ],[],{
     showSelectAll: false, pinnedColumns: 3, lockedColumns: 4, paginationMode: 'local', filename: '后勤报表.xlsx',
-    summaryExport:{filename:'后勤报表汇总.xlsx',prepare:prepareLogisticsSummary}
+      summaryExports: [{filename: '后勤报表汇总.xlsx', prepare: prepareLogisticsSummary}]
   });
   content.append(form,grid.root);
 

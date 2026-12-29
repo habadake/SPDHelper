@@ -49,9 +49,15 @@ func TestSupplierSessionLifecycle(t *testing.T) {
 		w := httptest.NewRecorder()
 		switch r.URL.Path {
 		case "/spdhdi/":
+			if r.UserAgent() != spd.DefaultUserAgent {
+				t.Errorf("unexpected default User-Agent: %q", r.UserAgent())
+			}
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, "<html><head></head><body>original</body></html>")
 		case supplierLoginPath + "captcha":
+			if r.UserAgent() != "TestBrowser/1.0" {
+				t.Errorf("browser User-Agent changed: %q", r.UserAgent())
+			}
 			if r.URL.RawQuery != "0.123" {
 				t.Error("missing captcha query")
 			}
@@ -109,6 +115,7 @@ func TestSupplierSessionLifecycle(t *testing.T) {
 	api := func(method, resource, body, xus string, status int) string {
 		r := httptest.NewRequest(method, "/spd-supplier/api"+resource, strings.NewReader(body))
 		r.Header.Set("Origin", "null")
+		r.Header.Set("User-Agent", "TestBrowser/1.0")
 		r.Header.Set("X-Supplier-Frame", ticket)
 		r.Header.Set("X-US", xus)
 		r.Header.Set("X-JS-HASH", "request-hash")

@@ -25,6 +25,9 @@ func TestAuthenticationLifecycle(t *testing.T) {
 	var validations, logins atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if ua := r.UserAgent(); !strings.Contains(ua, " Chrome/") || !strings.HasSuffix(ua, ".0.0.0 Safari/537.36") {
+			t.Errorf("SPD 请求的默认 User-Agent 不符合 Chrome 格式: %q", ua)
+		}
 		switch r.URL.Path {
 		case "/check":
 			http.SetCookie(w, &http.Cookie{Name: "platform", Value: "platform-cookie", Path: "/"})

@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"nimaime/spdhelper/internal/materials"
@@ -19,6 +21,8 @@ import (
 
 const purchaseCloseListPath = "/spdHDIService/order/purchase/purchaseCloseList"
 const purchaseClosePath = "/spdHDIService/order/purchase/getBatchclosePur"
+const purchaseCloseBatchSize = 50
+const purchaseCloseStreamType = "application/x-ndjson"
 
 var closablePurchaseStatuses = []string{"20", "30", "40", "50"}
 
@@ -134,6 +138,19 @@ func purchaseCloseFailure(err error, submitting bool) (int, string) {
 	}
 }
 
+const uniquePurchaseCloseBill = `NOT EXISTS (
+		SELECT 1 FROM purchase other_purchase
+		WHERE other_purchase.bill_id = p.bill_id AND other_purchase.purchase_company_id = p.purchase_company_id
+		  AND other_purchase.flag = 1 AND other_purchase.id <> p.id
+	)`
+
+func readPurchaseCloseIdentity(ctx context.Context, db *sql.DB, corpID, userID, billID string) (id, status, mode string, uniqueBillID bool, err error) {
+	err = db.QueryRowContext(ctx, `SELECT p.id, COALESCE(p.status, ''), `+uniquePurchaseCloseBill+`, COALESCE(p.sub_pur_mode, p.pur_mode, '')
+FROM purchase p`+purchaseOrderScope+" AND p.bill_id = ?", corpID, userID, userID, billID).
+		Scan(&id, &status, &uniqueBillID, &mode)
+	return
+}
+
 func (s *Server) closePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 	login := s.validatedSession(w, r)
 	if login == nil {
@@ -167,14 +184,7 @@ func (s *Server) closePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), service.QueryTimeout)
-	var id, status, mode string
-	var uniqueBillID bool
-	err := service.DB.QueryRowContext(ctx, `SELECT p.id, COALESCE(p.status, ''), NOT EXISTS (
-		SELECT 1 FROM purchase other_purchase
-		WHERE other_purchase.bill_id = p.bill_id AND other_purchase.purchase_company_id = p.purchase_company_id
-		  AND other_purchase.flag = 1 AND other_purchase.id <> p.id
-	), COALESCE(p.sub_pur_mode, p.pur_mode, '') FROM purchase p`+purchaseOrderScope+" AND p.bill_id = ?", corpID, userID, userID, billID).
-		Scan(&id, &status, &uniqueBillID, &mode)
+	id, status, mode, uniqueBillID, err := readPurchaseCloseIdentity(ctx, service.DB, corpID, userID, billID)
 	cancel()
 	if errors.Is(err, sql.ErrNoRows) {
 		respond(w, http.StatusNotFound, map[string]string{"message": "未找到可操作的采购单"})
@@ -217,16 +227,230 @@ func (s *Server) closePurchaseOrder(w http.ResponseWriter, r *http.Request) {
 	respond(w, http.StatusOK, map[string]string{"status": "70"})
 }
 
+type purchaseCloseCandidate struct {
+	id  string
+	row purchaseCloseRow
+}
+
+type purchaseBatchCloseResult struct {
+	ClosedBillIDs []string `json:"closedBillIds"`
+	Skipped       int      `json:"skipped"`
+	Issue         string   `json:"issue,omitempty"`
+	Remaining     int      `json:"remaining,omitempty"`
+}
+
+type purchaseBatchCloseProgress struct {
+	Batch         int      `json:"batch"`
+	TotalBatches  int      `json:"totalBatches"`
+	BatchSize     int      `json:"batchSize"`
+	TotalOrders   int      `json:"totalOrders"`
+	Skipped       int      `json:"skipped"`
+	ClosedBillIDs []string `json:"closedBillIds,omitempty"`
+}
+
+type purchaseBatchCloseError struct {
+	Status  int    `json:"status"`
+	Message string `json:"message"`
+}
+
+type purchaseBatchCloseEvent struct {
+	Progress *purchaseBatchCloseProgress `json:"progress,omitempty"`
+	Result   *purchaseBatchCloseResult   `json:"result,omitempty"`
+	Error    *purchaseBatchCloseError    `json:"error,omitempty"`
+}
+
+// Build the supplier close-list DTO in one scoped read per submission.
+const purchaseBatchCloseRowsQuery = `
+SELECT p.id, JSON_OBJECT(
+	'billRelationJson', NULL, 'billType', NULL, 'id', NULL, 'billId', p.bill_id,
+	'purchaseComId', NULL, 'purchaseComName', NULL, 'purDeptId', NULL, 'purDeptName', NULL,
+	'recOrgId', NULL, 'recOrgCode', NULL, 'recOrgName', COALESCE(NULLIF(p.recieve_org_name, ''), o.cname),
+	'provId', NULL, 'provName', p.prov_name, 'subProvId', NULL, 'subProvName', NULL, 'distrRelation', NULL,
+	'fillter', p.fillter, 'fillterName', (SELECT MIN(NULLIF(fuo.ename, '')) FROM sys_user_org fuo WHERE fuo.user_id = p.fillter),
+	'remark', p.remark, 'status', p.status, 'autitorId', NULL,
+	'autitorName', COALESCE(NULLIF(p.auditor, ''),
+		(SELECT MIN(NULLIF(auo.cname, '')) FROM sys_user_org auo WHERE auo.user_id = p.autitor_id)),
+	'autitorSumRow', NULL, 'sumRow', NULL, 'sumAmount', p.sum_amount, 'sumTaxAmount', NULL,
+	'purKind', NULL, 'purType', NULL, 'sdate', NULL, 'edate', NULL, 'hosLst', NULL,
+	'fillDate', DATE_FORMAT(p.fill_date, '%Y-%m-%d %H:%i:%s'),
+	'lastUpdateDt', DATE_FORMAT(p.last_update_datetime, '%Y-%m-%d %H:%i:%s'),
+	'version', NULL, 'flag', NULL, 'purComCode', NULL, 'purComErpCode', NULL, 'purOrgCode', NULL,
+	'purOrgCname', NULL, 'purOrgErpCode', NULL, 'purOrgScmCode', NULL, 'recOrgErpCode', NULL,
+	'recOrgScmCode', NULL, 'provCode', NULL, 'provErpCode', NULL, 'subProvCode', NULL,
+	'subProvErpCode', NULL, 'arrStatus', NULL, 'closingReason', '', 'ifConfirm', NULL, 'searchText', NULL,
+	'recAddressId', NULL, 'recLinkman', NULL, 'recLinkmanPhone', NULL, 'recAddress', NULL,
+	'purMode', p.pur_mode, 'lastArrivalDate', NULL, 'inSettlement', p.in_settlement, 'purchaseList', NULL,
+	'subPurMode', NULL, 'branchId', p.branch_id, 'dealAuditorId', NULL, 'dealAuditorDate', NULL,
+	'extInt2', NULL, 'overHour', NULL, 'statusList', NULL
+)
+FROM purchase p
+LEFT JOIN sys_org o ON o.id = p.recieve_org_id` + purchaseOrderScope + "\n  AND " + uniquePurchaseCloseBill
+
+func readPurchaseBatchCloseRows(ctx context.Context, db *sql.DB, corpID, userID string, billIDs []string) (map[string]purchaseCloseCandidate, error) {
+	args := []any{corpID, userID, userID}
+	for _, billID := range billIDs {
+		args = append(args, billID)
+	}
+	query := purchaseBatchCloseRowsQuery + " AND p.bill_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(billIDs)), ",") + ")"
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	candidates := make(map[string]purchaseCloseCandidate, len(billIDs))
+	for rows.Next() {
+		var candidate purchaseCloseCandidate
+		var raw []byte
+		if err := rows.Scan(&candidate.id, &raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &candidate.row); err != nil {
+			return nil, err
+		}
+		candidates[candidate.row.text("billId")] = candidate
+	}
+	return candidates, rows.Err()
+}
+
+func (s *Server) batchClosePurchaseOrders(w http.ResponseWriter, r *http.Request) {
+	login := s.validatedSession(w, r)
+	if login == nil {
+		return
+	}
+	corpID, userID := purchaseOrderIdentity(login.LoginResult)
+	if corpID == "" || userID == "" {
+		detailFail(w, http.StatusForbidden, "当前登录缺少采购单操作所需的机构或用户信息")
+		return
+	}
+	var input struct {
+		BillIDs       []string `json:"billIds"`
+		ClosingReason string   `json:"closingReason"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20))
+	if dec.Decode(&input) != nil || dec.Decode(new(json.RawMessage)) != io.EOF || len(input.BillIDs) == 0 {
+		detailFail(w, http.StatusBadRequest, "批量关闭采购单请求无效")
+		return
+	}
+	billIDs := make([]string, 0, len(input.BillIDs))
+	seen := make(map[string]struct{}, len(input.BillIDs))
+	for _, billID := range input.BillIDs {
+		if strings.TrimSpace(billID) == "" || utf8.RuneCountInString(billID) > 200 {
+			detailFail(w, http.StatusBadRequest, "采购单号无效")
+			return
+		}
+		if _, duplicate := seen[billID]; !duplicate {
+			seen[billID] = struct{}{}
+			billIDs = append(billIDs, billID)
+		}
+	}
+	if utf8.RuneCountInString(input.ClosingReason) > 500 {
+		detailFail(w, http.StatusBadRequest, "关闭原因不能超过 500 个字符")
+		return
+	}
+	service, ok := s.Materials.(*materials.Service)
+	if !ok || service.DB == nil {
+		detailFail(w, http.StatusServiceUnavailable, "采购单数据库连接未初始化")
+		return
+	}
+
+	ctx := r.Context()
+	result := purchaseBatchCloseResult{ClosedBillIDs: []string{}, Skipped: len(input.BillIDs) - len(billIDs)}
+	cookie, _ := r.Cookie(cookieName)
+	supplierLogin, code, message := s.supplierPurchaseCloseSession(cookie.Value, corpID)
+	if code != http.StatusOK {
+		detailFail(w, code, message)
+		return
+	}
+	streaming := r.Header.Get("Accept") == purchaseCloseStreamType
+	if streaming {
+		w.Header().Set("Content-Type", purchaseCloseStreamType)
+	}
+	controller := http.NewResponseController(w)
+	encoder := json.NewEncoder(w)
+	send := func(event purchaseBatchCloseEvent) error {
+		if err := encoder.Encode(event); err != nil {
+			return err
+		}
+		return controller.Flush()
+	}
+	totalBatches := (len(billIDs) + purchaseCloseBatchSize - 1) / purchaseCloseBatchSize
+	var lastClosed []string
+	// Each supplier POST contains up to 50 complete purchase orders in one JSON array.
+	for start := 0; start < len(billIDs); start += purchaseCloseBatchSize {
+		if ctx.Err() != nil {
+			return
+		}
+		end := min(start+purchaseCloseBatchSize, len(billIDs))
+		group := billIDs[start:end]
+		batchNumber := start/purchaseCloseBatchSize + 1
+		if streaming {
+			_ = controller.SetWriteDeadline(time.Now().Add(service.QueryTimeout + s.supplier.client.Timeout + 15*time.Second))
+			if err := send(purchaseBatchCloseEvent{Progress: &purchaseBatchCloseProgress{
+				Batch: batchNumber, TotalBatches: totalBatches, BatchSize: len(group), TotalOrders: len(billIDs),
+				Skipped: result.Skipped, ClosedBillIDs: lastClosed,
+			}}); err != nil {
+				return
+			}
+		}
+		lastClosed = nil
+		queryCtx, cancel := context.WithTimeout(ctx, service.QueryTimeout)
+		candidates, err := readPurchaseBatchCloseRows(queryCtx, service.DB, corpID, userID, group)
+		cancel()
+		if err != nil {
+			if !streaming && start == 0 {
+				detailFail(w, http.StatusServiceUnavailable, "无法读取待关闭采购单，请稍后重试")
+				return
+			}
+			result.Issue = fmt.Sprintf("无法读取第 %d 批采购单，请稍后重试。", batchNumber)
+			result.Remaining = len(billIDs) - start
+			break
+		}
+		var rows []purchaseCloseRow
+		var submittedBillIDs []string
+		for _, billID := range group {
+			candidate, found := candidates[billID]
+			if !found {
+				continue
+			}
+			if _, busy := s.purchaseOrderCloses.LoadOrStore(candidate.id, struct{}{}); busy {
+				continue
+			}
+			defer s.purchaseOrderCloses.Delete(candidate.id)
+			rows = append(rows, candidate.row)
+			submittedBillIDs = append(submittedBillIDs, billID)
+		}
+		result.Skipped += len(group) - len(rows)
+		if len(rows) == 0 {
+			continue
+		}
+		code, message := s.submitSupplierPurchaseClose(ctx, cookie.Value, supplierLogin, rows, input.ClosingReason)
+		if len(result.ClosedBillIDs) == 0 && code == http.StatusPreconditionRequired {
+			if streaming {
+				_ = send(purchaseBatchCloseEvent{Error: &purchaseBatchCloseError{Status: code, Message: message}})
+			} else {
+				detailFail(w, code, message)
+			}
+			return
+		}
+		if code != http.StatusOK {
+			result.Issue = fmt.Sprintf("第 %d 批关闭未确认（%d 张）。%s。请重新查询采购单状态。", batchNumber, len(rows), message)
+			result.Remaining = len(billIDs) - end
+			break
+		}
+		result.ClosedBillIDs = append(result.ClosedBillIDs, submittedBillIDs...)
+		lastClosed = submittedBillIDs
+	}
+	if streaming {
+		_ = send(purchaseBatchCloseEvent{Result: &result})
+		return
+	}
+	respond(w, http.StatusOK, result)
+}
+
 func (s *Server) closeSupplierPurchase(ctx context.Context, sessionID, corpID, id, billID, reason string) (int, string) {
-	supplierLogin, err := s.Store.Supplier(sessionID)
-	if err != nil || supplierLogin.Tag == "" {
-		return purchaseCloseFailure(spd.ErrAuth, false)
-	}
-	var supplierProfile struct {
-		CorpID string `json:"corpId"`
-	}
-	if json.Unmarshal(supplierLogin.Profile, &supplierProfile) != nil || supplierProfile.CorpID != corpID {
-		return http.StatusForbidden, "SPD 供应商平台登录机构与采购单所属机构不一致"
+	supplierLogin, code, message := s.supplierPurchaseCloseSession(sessionID, corpID)
+	if code != http.StatusOK {
+		return code, message
 	}
 	row, err := s.supplier.readPurchaseCloseRow(ctx, sessionID, supplierLogin, corpID, id, billID)
 	if err != nil {
@@ -235,12 +459,35 @@ func (s *Server) closeSupplierPurchase(ctx context.Context, sessionID, corpID, i
 	if row == nil || !slices.Contains(closablePurchaseStatuses, row.text("status")) {
 		return http.StatusConflict, "SPD 供应商平台未返回该采购单的可关闭记录，请重新查询状态"
 	}
+	return s.submitSupplierPurchaseClose(ctx, sessionID, supplierLogin, []purchaseCloseRow{row}, reason)
+}
+
+func (s *Server) supplierPurchaseCloseSession(sessionID, corpID string) (*spd.SupplierSession, int, string) {
+	supplierLogin, err := s.Store.Supplier(sessionID)
+	if err != nil || supplierLogin.Tag == "" {
+		code, message := purchaseCloseFailure(spd.ErrAuth, false)
+		return nil, code, message
+	}
+	var supplierProfile struct {
+		CorpID string `json:"corpId"`
+	}
+	if json.Unmarshal(supplierLogin.Profile, &supplierProfile) != nil || supplierProfile.CorpID != corpID {
+		return nil, http.StatusForbidden, "SPD 供应商平台登录机构与采购单所属机构不一致"
+	}
+	return supplierLogin, http.StatusOK, ""
+}
+
+func (s *Server) submitSupplierPurchaseClose(ctx context.Context, sessionID string, supplierLogin *spd.SupplierSession, rows []purchaseCloseRow, reason string) (int, string) {
 	current, err := s.Store.Supplier(sessionID)
 	if err != nil || current.BrowserTag() != supplierLogin.BrowserTag() {
 		return purchaseCloseFailure(spd.ErrAuth, false)
 	}
-	row["closingReason"], _ = json.Marshal(reason)
-	result, err := s.supplier.purchaseClosePOST(ctx, sessionID, current, purchaseClosePath, []purchaseCloseRow{row})
+	// getBatchclosePur receives supplier list DTOs, including null fields and numeric statuses.
+	closingReason, _ := json.Marshal(reason)
+	for _, row := range rows {
+		row["closingReason"] = closingReason
+	}
+	result, err := s.supplier.purchaseClosePOST(ctx, sessionID, current, purchaseClosePath, rows)
 	if err != nil {
 		return purchaseCloseFailure(err, true)
 	}

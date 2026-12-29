@@ -80,6 +80,9 @@ func (t *browserTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 
 func (t *browserTransport) send(req *http.Request) (*http.Response, error) {
 	client := t.client.httpClient(t.login)
+	if req.UserAgent() == "" {
+		req.Header.Set("User-Agent", DefaultUserAgent)
+	}
 	req.Header.Del("Cookie")
 	for _, cookie := range client.Jar.Cookies(req.URL) {
 		req.AddCookie(cookie)

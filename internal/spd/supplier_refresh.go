@@ -62,6 +62,7 @@ func SupplierPOST(ctx context.Context, path string, payload any) (*http.Request,
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("User-Agent", DefaultUserAgent)
 	req.Header.Set("Content-Type", "application/json;charset=UTF-8")
 	req.Header.Set("X-JS-HASH", supplierDigest(path+string(body)))
 	req.Header.Set("Origin", SupplierOrigin)
@@ -74,7 +75,9 @@ func (s *SupplierSession) reauthPost(ctx context.Context, client *http.Client, u
 	if err != nil {
 		return nil, ErrUnavailable
 	}
-	req.Header.Set("User-Agent", userAgent)
+	if userAgent != "" {
+		req.Header.Set("User-Agent", userAgent)
+	}
 	s.Authorize(req)
 	res, err := client.Do(req)
 	if err != nil {
