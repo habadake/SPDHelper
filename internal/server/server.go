@@ -144,6 +144,7 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("GET /api/settings/config", editor.serve)
 	mux.HandleFunc("GET /api/scheduled-tasks", s.scheduledTasks)
 	mux.HandleFunc("PUT /api/scheduled-tasks/{id}", s.scheduledTasks)
+	mux.HandleFunc("POST /api/scheduled-tasks/{id}/run", s.scheduledTasks)
 	mux.HandleFunc("GET /api/soap/interfaces", s.soapInterfaces)
 	mux.HandleFunc("POST /api/soap/call", s.soapCall)
 	mux.HandleFunc("POST /api/reports/consumption-summary", s.consumptionSummary)

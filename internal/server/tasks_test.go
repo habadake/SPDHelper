@@ -108,6 +108,7 @@ func TestScheduledTaskSettings(t *testing.T) {
 	const enable = `{"enabled":true,"interval_minutes":7,"username":" worker "}`
 	request("GET", "", "", 403)
 	request("PUT", "/branch-import", enable, 403)
+	request("POST", "/material-snapshot/run", "", 403)
 	officer.Store(true)
 	var rows []scheduledTask
 	if err := json.Unmarshal([]byte(request("GET", "", "", 200)), &rows); err != nil || len(rows) != 3 || !rows[0].Enabled || rows[1].Enabled || rows[0].Minutes != 30 || rows[1].Minutes != 30 || rows[0].NotifyEnabled || rows[0].NotifyLevel != notificationActive {
@@ -117,6 +118,15 @@ func TestScheduledTaskSettings(t *testing.T) {
 	if alert.ID != adjustmentTask || !alert.Enabled || !alert.NotifyEnabled || alert.Minutes != 1 || alert.Next.IsZero() || alert.Next.After(time.Now()) {
 		t.Fatal(alert)
 	}
+	request("POST", "/run", "", http.StatusNotFound)
+	request("POST", "/unknown/run", "", http.StatusNotFound)
+	request("POST", "/branch-import/run", "", http.StatusConflict)
+	request("POST", "/material-snapshot/run", "", http.StatusAccepted)
+	if !s.tasks[snapshotTask].Queued || s.tasks[adjustmentTask].Queued || s.tasks[importTask].Queued {
+		t.Fatal("manual run should queue only the requested task")
+	}
+	request("POST", "/material-snapshot/run", "", http.StatusConflict)
+	request("POST", "/adjustment-failure/run", "", http.StatusAccepted)
 	for _, body := range []string{
 		`{}`, `{"notify_level":"bad"}`, `{"notify_level":"active","notify_enabled":false}`,
 		`{"notify_level":"active","enabled":false}`, `{"notify_level":"active","interval_minutes":5}`,
@@ -138,6 +148,10 @@ func TestScheduledTaskSettings(t *testing.T) {
 	if s.tasks[snapshotTask].Next != next || time.Until(s.tasks[importTask].Next).Round(time.Minute) != 7*time.Minute {
 		t.Fatal("unexpected reschedule")
 	}
+	if s.tasks[importTask].Queued {
+		t.Fatal("enabling import should not queue a manual run")
+	}
+	request("POST", "/branch-import/run", "", http.StatusAccepted)
 	next = s.tasks[importTask].Next
 	request("PUT", "/branch-import", `{"enabled":true,"interval_minutes":7,"username":"worker","notify_level":"unknown"}`, 400)
 	request("PUT", "/branch-import", `{"enabled":true,"interval_minutes":7,"username":"worker","notify_enabled":true,"notify_level":"timeSensitive"}`, 200)
@@ -172,12 +186,21 @@ func TestDisableTaskDuringRun(t *testing.T) {
 	go func() { defer close(done); s.runTaskLoop(ctx, job) }()
 	s.taskMu.Lock()
 	job.reset(taskSettings{Enabled: true, Minutes: 1})
-	job.Next = time.Now()
 	s.taskMu.Unlock()
+	w := httptest.NewRecorder()
+	s.queueScheduledTask(w, job)
+	if w.Code != http.StatusAccepted {
+		t.Fatal(w.Code, w.Body)
+	}
 	select {
 	case <-started:
 	case <-ctx.Done():
-		t.Fatal("schedule not activated")
+		t.Fatal("manual run did not wake the scheduled task")
+	}
+	w = httptest.NewRecorder()
+	s.queueScheduledTask(w, job)
+	if w.Code != http.StatusConflict {
+		t.Fatal(w.Code, w.Body)
 	}
 	s.taskMu.Lock()
 	job.reset(taskSettings{Minutes: 1})
@@ -185,7 +208,7 @@ func TestDisableTaskDuringRun(t *testing.T) {
 	close(finish)
 	cancel()
 	<-done
-	if job.Running || !job.Next.IsZero() || job.Result != "刷新成功" {
+	if job.Running || job.Queued || !job.Next.IsZero() || job.Result != "刷新成功" {
 		t.Fatal(job)
 	}
 }

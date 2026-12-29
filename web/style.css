@@ -2759,6 +2759,14 @@ select:focus {
     justify-content: space-between;
 }
 
+.schedule-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: auto;
+}
+
 .schedule-card > .panel-heading {
   gap: 16px;
   padding: 12px 22px;

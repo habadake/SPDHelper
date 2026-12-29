@@ -1200,12 +1200,20 @@ test('定时任务自动保存，连续编辑按顺序提交，各项任务独�
     await settle();
     const page = new Element('section'), writes = [], timers = new Map();
     let timerID = 0, finishSnapshot, failSnapshot = false;
+    let confirmed = false;
+    const runs = [];
+    h.context.confirm = () => confirmed;
     h.context.setTimeout = callback => {
         timers.set(++timerID, callback);
         return timerID;
     };
     h.context.clearTimeout = id => timers.delete(id);
     h.context.api = async (url, options) => {
+        if (url.endsWith('/run')) {
+            assert.equal(options.method, 'POST');
+            runs.push(url);
+            return {message: '已提交'};
+        }
         if (url === '/api/scheduled-tasks') return [
             {id: 'material-snapshot', title: '耗材全量更新', enabled: true, interval_minutes: 30, next_run: new Date()},
             {
@@ -1239,13 +1247,24 @@ test('定时任务自动保存，连续编辑按顺序提交，各项任务独�
     await settle();
     const [refresh] = page.querySelectorAll('button');
     const [snapshot, branch, alert] = page.querySelectorAll('form');
-    assert.equal(page.querySelectorAll('button').length, 1);
+    assert.equal(refresh.parent.querySelectorAll('button').length, 1);
+    assert.equal(page.querySelectorAll('button').length, 4);
+    const [runSnapshot, runBranch, runAlert] = [snapshot, branch, alert].map(card => {
+        const [run] = card.querySelectorAll('button');
+        assert.equal(run.textContent, '立即执行');
+        assert.equal(run.type, 'button');
+        assert.equal(run.parent.parent.className, 'panel-heading');
+        return run;
+    });
+    assert.equal(runBranch.disabled, true);
+    await runBranch.onclick();
+    assert.deepEqual(runs, []);
     const [interval, enabled, account, branchNotify] = branch.querySelectorAll('input');
     const [branchLevel] = branch.querySelectorAll('select');
     assert.equal(interval.parent.parent.parent.className, 'panel-heading');
     assert.equal(enabled.parent.tagName, 'label');
     assert.equal(enabled.parent.textContent, '启用');
-    assert.equal(enabled.parent.parent.className, 'panel-heading');
+    assert.equal(enabled.parent.parent, runBranch.parent);
     assert.equal(account.parent.parent.className, 'schedule-body');
     assert.equal(branchNotify.checked, true);
     assert.equal(branchLevel.value, 'passive');
@@ -1271,6 +1290,10 @@ test('定时任务自动保存，连续编辑按顺序提交，各项任务独�
     minutes.valueAsNumber = 45;
     const firstSave = active.onchange();
     assert.ok(refresh.disabled);
+    assert.ok(runSnapshot.disabled);
+    await runSnapshot.onclick();
+    await runAlert.onclick();
+    assert.deepEqual(runs, ['/api/scheduled-tasks/adjustment-failure/run']);
     assert.equal(writes.length, 1);
 
     minutes.valueAsNumber = 5;
@@ -1362,4 +1385,20 @@ test('定时任务自动保存，连续编辑按顺序提交，各项任务独�
     priority.value = 'timeSensitive';
     await priority.onchange();
     assert.deepEqual(writes.at(-1), ['/api/scheduled-tasks/adjustment-failure', 'PUT', {notify_level: 'timeSensitive'}]);
+    await runBranch.onclick();
+    assert.equal(runs.length, 1);
+    confirmed = true;
+    const execution = runBranch.onclick();
+    assert.ok(runBranch.disabled);
+    assert.equal(runSnapshot.disabled, false);
+    await runBranch.onclick();
+    await runSnapshot.onclick();
+    await execution;
+    assert.deepEqual(runs, [
+        '/api/scheduled-tasks/adjustment-failure/run',
+        '/api/scheduled-tasks/branch-import/run',
+        '/api/scheduled-tasks/material-snapshot/run'
+    ]);
+    assert.equal(runBranch.disabled, false);
+    assert.equal(message.textContent, '已提交');
 });

@@ -20,6 +20,7 @@ type scheduledTask struct {
 	Result  string    `json:"result"`
 	Failed  bool      `json:"failed"`
 	Running bool      `json:"running"`
+	Queued  bool      `json:"queued"`
 	changed chan struct{}
 }
 
@@ -30,7 +31,13 @@ func (t *scheduledTask) reset(settings taskSettings) {
 		t.Next = time.Now()
 	} else if t.Enabled {
 		t.Next = time.Now().Add(time.Duration(t.Minutes) * time.Minute)
+	} else {
+		t.Queued = false
 	}
+	t.wake()
+}
+
+func (t *scheduledTask) wake() {
 	select {
 	case t.changed <- struct{}{}:
 	default:
@@ -44,6 +51,7 @@ func (s *Server) configureTasks(settings map[string]taskSettings) {
 	s.tasksReady = true
 	for id, t := range s.tasks {
 		t.Last, t.Result, t.Failed = time.Time{}, "", false
+		t.Queued = false
 		t.reset(settings[id])
 	}
 }
@@ -56,7 +64,7 @@ func (s *Server) scheduledTasks(w http.ResponseWriter, r *http.Request) {
 		respond(w, 503, map[string]string{"message": "定时任务初始化失败，请检查服务日志"})
 		return
 	}
-	if r.Method != http.MethodPut {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		s.taskMu.Lock()
 		tasks := []scheduledTask{*s.tasks[snapshotTask], *s.tasks[importTask], *s.tasks[adjustmentTask]}
 		s.taskMu.Unlock()
@@ -66,6 +74,10 @@ func (s *Server) scheduledTasks(w http.ResponseWriter, r *http.Request) {
 	t := s.tasks[r.PathValue("id")]
 	if t == nil {
 		respond(w, 404, map[string]string{"message": "任务不存在"})
+		return
+	}
+	if r.Method == http.MethodPost {
+		s.queueScheduledTask(w, t)
 		return
 	}
 	var input struct {
@@ -128,6 +140,22 @@ func (s *Server) scheduledTasks(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, updated)
 }
 
+func (s *Server) queueScheduledTask(w http.ResponseWriter, t *scheduledTask) {
+	status, message := http.StatusAccepted, "已提交。点击「刷新状态」可查看执行结果。"
+	s.taskMu.Lock()
+	switch {
+	case !t.Enabled:
+		status, message = http.StatusConflict, "任务已停用"
+	case t.Running || t.Queued:
+		status, message = http.StatusConflict, "任务已在排队或执行中"
+	default:
+		t.Queued = true
+		t.wake()
+	}
+	s.taskMu.Unlock()
+	respond(w, status, map[string]string{"message": message})
+}
+
 func (s *Server) RunScheduledTasks(ctx context.Context) {
 	var wg sync.WaitGroup
 	for _, t := range s.tasks {
@@ -143,6 +171,9 @@ func (s *Server) runTaskLoop(ctx context.Context, t *scheduledTask) {
 	for {
 		s.taskMu.Lock()
 		next := t.Next
+		if t.Queued {
+			next = time.Now()
+		}
 		s.taskMu.Unlock()
 		var tick <-chan time.Time
 		if !next.IsZero() {
@@ -165,11 +196,12 @@ func (s *Server) runDueTask(ctx context.Context, t *scheduledTask) {
 	s.configMu.RLock()
 	defer s.configMu.RUnlock()
 	s.taskMu.Lock()
-	if ctx.Err() != nil || !t.Enabled || t.Next.After(time.Now()) || t.Running {
+	if ctx.Err() != nil || !t.Enabled || t.Running || (!t.Queued && t.Next.After(time.Now())) {
 		s.taskMu.Unlock()
 		return
 	}
 	t.Running = true
+	t.Queued = false
 	t.Next = time.Time{}
 	username, priority := t.Username, t.NotifyLevel
 	s.taskMu.Unlock()
