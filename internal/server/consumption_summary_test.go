@@ -22,6 +22,7 @@ func TestSummaryFilters(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(args, want) || strings.Count(q, "?") != len(args) || strings.Contains(q, f.Supplier) {
 		t.Fatal(err, args, q)
 	}
+	normalizedQuery := strings.Join(strings.Fields(q), " ")
 	for _, part := range []string{
 		"t.out_date >= ? AND t.out_date < ?", "COALESCE(sui.operation_room, su.operation_room, t.out_dept_id) IN (?,?)",
 		"g.goods_name LIKE ? OR g.goods_gg LIKE ?", "t.pur_mode IN (20,25)", "t.prov_id = ?",
@@ -29,7 +30,7 @@ func TestSummaryFilters(t *testing.T) {
 		"MAX(icd_code), MAX(platform_code), MAX(his_code)", "g.hit_code AS platform_code, g.erp_code AS his_code",
 		"HAVING SUM(amount) <> 0", "ORDER BY dept ASC, CAST(goods_id AS UNSIGNED) ASC",
 	} {
-		if !strings.Contains(q, part) {
+		if !strings.Contains(normalizedQuery, part) {
 			t.Error("missing", part)
 		}
 	}
