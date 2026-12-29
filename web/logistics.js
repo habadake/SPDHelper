@@ -46,12 +46,12 @@ function prepareLogisticsSummary(fields, rows) {
 }
 
 function renderLogistics(content) {
-  const form=el('form','panel logistics-panel');
+  const form = el('form', 'panel logistics-panel filter-panel');
   const heading=el('div','panel-heading'),hint=el('span','muted');
   const submit=el('button','','查询'),reset=el('button','secondary','重置');
   submit.type='submit';
   reset.type='button';
-  heading.append(el('h2','','后勤报表'),hint,submit,reset);
+  heading.append(el('h2', '', '后勤报表'), hint, createFilterLock(form, 'spdhelper_logistics_filter_locked'), submit, reset);
   const fields=el('fieldset','logistics-filters'),error=el('p','error');
   error.setAttribute('role','alert');
   error.hidden=true;
@@ -91,7 +91,7 @@ function renderLogistics(content) {
     ['goods_id','产品 ID',135],['goods_name','产品名称',180],['goods_gg','规格',150],['unit','单位',80],
     ['kind_name','分类',120],['prov_name','供应商',220],['qty','数量',100],['in_price','单价',110],['amount','金额',125]
   ],[],{
-    showSelectAll:false,paginationMode:'local',filename:'后勤报表.xlsx',
+    showSelectAll: false, pinnedColumns: 3, lockedColumns: 4, paginationMode: 'local', filename: '后勤报表.xlsx',
     summaryExport:{filename:'后勤报表汇总.xlsx',prepare:prepareLogisticsSummary}
   });
   content.append(form,grid.root);

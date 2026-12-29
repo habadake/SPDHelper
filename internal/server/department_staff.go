@@ -19,6 +19,13 @@ type staffMember struct {
 	OrgID   string `json:"orgId"`
 	OrgName string `json:"orgName"`
 	Job     string `json:"job"`
+	source  json.RawMessage
+}
+
+type staffTarget struct {
+	UserID string `json:"userId"`
+	Code   string `json:"userCode"`
+	OrgID  string `json:"orgId"`
 }
 
 func (s *Server) canManageStaff(ctx context.Context, login *spd.Session, userID string) (bool, error) {
@@ -48,8 +55,8 @@ func (s *Server) staffList(ctx context.Context, login *spd.Session, orgID *strin
 		}
 		result, err := s.SPD.DoJSON(ctx, login, http.MethodPost, "/platformService/sys/user/branchUserlistByUnit", query)
 		var data struct {
-			Rows  []staffMember `json:"data"`
-			Total json.Number   `json:"total"`
+			Rows  []json.RawMessage `json:"data"`
+			Total json.Number       `json:"total"`
 		}
 		if err != nil || strings.Trim(string(result["code"]), `"`) != "0" || json.Unmarshal(result["data"], &data) != nil {
 			return nil, errors.New("读取原站科室人员失败，请刷新重试")
@@ -58,14 +65,17 @@ func (s *Server) staffList(ctx context.Context, login *spd.Session, orgID *strin
 		if err != nil || total < 0 || len(data.Rows) == 0 && int64(len(rows)) < total {
 			return nil, errors.New("原站人员列表不完整，请刷新重试")
 		}
-		if orgID != nil {
-			for _, row := range data.Rows {
-				if row.OrgID != *orgID {
-					return nil, errors.New("原站返回的人员与查询科室不匹配，请刷新核对")
-				}
+		for _, raw := range data.Rows {
+			var row staffMember
+			if json.Unmarshal(raw, &row) != nil {
+				return nil, errors.New("读取原站科室人员失败，请刷新重试")
 			}
+			if orgID != nil && row.OrgID != *orgID {
+				return nil, errors.New("原站返回的人员与查询科室不匹配，请刷新核对")
+			}
+			row.source = raw
+			rows = append(rows, row)
 		}
-		rows = append(rows, data.Rows...)
 		if int64(len(rows)) >= total {
 			return rows, nil
 		}
@@ -92,12 +102,8 @@ func (s *Server) departmentStaff(w http.ResponseWriter, r *http.Request) {
 		fail(403, "无法确认登录机构和科室")
 		return
 	}
-	var target struct {
-		UserID string `json:"userId"`
-		Code   string `json:"userCode"`
-		OrgID  string `json:"orgId"`
-	}
-	reset := r.Method == http.MethodPost
+	var target staffTarget
+	reset := r.URL.Path == "/api/department-staff/reset-password"
 	if reset {
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 		dec.DisallowUnknownFields()
@@ -124,9 +130,14 @@ func (s *Server) departmentStaff(w http.ResponseWriter, r *http.Request) {
 		fail(502, "无法读取原站科室人员配置")
 		return
 	}
+	crossDepartment := profile.Data.OrgID == config["equipDepartmentOrgId"]
+	if !reset && (r.Method == http.MethodPost || r.URL.Path != "/api/department-staff") {
+		s.staffEditor(w, r, login, profile.Data.CorpID, profile.Data.OrgID, crossDepartment, config)
+		return
+	}
 	// Match staffMgr: only the equipment department can query across departments.
 	var scope *string
-	if profile.Data.OrgID != config["equipDepartmentOrgId"] {
+	if !crossDepartment {
 		scope = &profile.Data.OrgID
 	} else if reset && target.OrgID != "" {
 		scope = &target.OrgID
@@ -137,7 +148,7 @@ func (s *Server) departmentStaff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !reset {
-		respond(w, 200, map[string]any{"rows": rows})
+		respond(w, 200, map[string]any{"rows": rows, "canAdd": crossDepartment})
 		return
 	}
 	// Recheck the account against the current upstream list before either write.

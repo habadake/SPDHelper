@@ -131,49 +131,78 @@ function renderDepartmentStaff(content) {
     const url = '/api/department-staff';
     const add = el('button', '', '新增');
     add.disabled = true;
-    add.title = '暂未开放';
     const label = el('label', '', '科室');
-    const department = el('select');
-    label.htmlFor = department.id = 'staff-department';
+    const departments = createDepartmentPicker({dropdown: true, onChange: filter});
+    const departmentField = el('div', 'logistics-departments staff-department-filter');
+    label.htmlFor = departments.toggle.id = 'staff-department';
+    departmentField.append(departments.picker);
+    const name = searchField('姓名', 'ename');
+    const account = searchField('账号', 'userCode');
     const refresh = el('button', 'secondary', '刷新');
     const grid = new LayoutTable('dept-staff', [
         ['userCode', '账号', 160, true], ['ename', '姓名', 130, true],
         ['orgName', '所属科室', 240], ['job', '职务', 150]
     ], [
-        ['编辑', null, undefined, 'secondary', () => true],
+        ['编辑', row => editDepartmentStaff(content, url, row, '', reload), undefined, 'secondary'],
         ['重置密码', resetPassword]
     ], {showSelectAll: false, paginationMode: 'local', primaryButton: add});
-    grid.controls.prepend(add, label, department, refresh);
+    grid.root.classList.add('department-staff-table');
+    grid.controls.prepend(add, label, departmentField, name.label, account.label, refresh);
     grid.error.setAttribute('role', 'status');
     content.append(grid.root);
     let rows = [];
-    department.onchange = filter;
-    refresh.onclick = reload;
+    add.onclick = () => {
+        const [orgId] = departments.chosen;
+        editDepartmentStaff(content, url, null, departments.chosen.size === 1 ? orgId : '', reload);
+    };
+    refresh.onclick = () => reload();
+
+    function searchField(caption, field) {
+        const label = el('label', 'staff-text-filter');
+        const input = el('input');
+        input.type = 'search';
+        input.name = field;
+        input.autocomplete = 'off';
+        input.addEventListener('input', filter);
+        label.append(el('span', '', caption), input);
+        return {label, input};
+    }
 
     function filter() {
-        grid.setRows(department.value ? rows.filter(row => row.orgId === department.value) : rows);
+        const {chosen} = departments;
+        const nameQuery = name.input.value.trim().toLowerCase();
+        const accountQuery = account.input.value.trim().toLowerCase();
+        grid.setRows(rows.filter(row =>
+            (!chosen.size || chosen.has(row.orgId)) &&
+            (!nameQuery || (row.ename ?? '').toLowerCase().includes(nameQuery)) &&
+            (!accountQuery || (row.userCode ?? '').toLowerCase().includes(accountQuery))
+        ));
         grid.wrap.scrollTop = 0;
     }
 
-    async function reload() {
+    async function reload(warning = '') {
         grid.root.inert = true;
         grid.error.textContent = '';
         try {
             const [data] = await Promise.all([api(url), grid.ready]);
             rows = data.rows;
-            const selected = department.value;
+            add.disabled = !data.canAdd;
+            add.title = add.disabled ? '仅器械科可新增人员' : '';
             const names = new Map(rows.filter(row => row.orgId).map(row => [row.orgId, row.orgName || row.orgId]));
-            department.replaceChildren(new Option('全部科室', ''));
-            for (const [id, name] of [...names].sort((a, b) => a[1].localeCompare(b[1], 'zh-CN'))) {
-                department.append(new Option(name, id));
+            for (const id of departments.chosen) {
+                if (!names.has(id)) departments.chosen.delete(id);
             }
-            department.value = names.has(selected) ? selected : '';
+            const options = [...names].map(([id, name]) => ({id, name}));
+            options.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+            departments.setOptions(options);
             filter();
+            grid.error.textContent = warning;
         } catch (e) {
             if (e.status === 401) return showLogin(e.message);
             rows = [];
+            add.disabled = true;
             filter();
-            grid.error.textContent = e.message;
+            grid.error.textContent = warning + e.message;
         } finally {
             grid.root.inert = false;
         }
@@ -197,4 +226,192 @@ function renderDepartmentStaff(content) {
     }
 
     reload();
+}
+
+function editDepartmentStaff(content, url, row, defaultOrg, reload) {
+    const dialog = el('dialog', 'material-dialog staff-editor');
+    const form = el('form');
+    const header = el('div', 'material-dialog-header');
+    const title = el('h2', '', row ? '编辑科室人员' : '新增科室人员');
+    title.id = 'staff-editor-title';
+    dialog.setAttribute('aria-labelledby', title.id);
+    header.append(title);
+    const fields = el('div', 'department-fields');
+    const inputs = {};
+    for (const [key, label, type] of [
+        ['userCode', '账号'], ['ename', '姓名'], ['job', '职务'],
+        ['branchId', '院区', 'select'], ['orgId', '所属科室', 'select'],
+        ['tel', '手机号', 'tel'], ['email', '电子邮件'], ['erpCode', '内部编码'],
+        ['scmCode', 'SCM 编码'], ['qq', 'QQ'], ['ordinal', '显示排序', 'number'],
+        ['status', '状态', 'select'], ['userAddress', '收货地址', 'select'], ['others', '备注', 'textarea']
+    ]) {
+        const group = el('div', 'filter-field');
+        const caption = el('label', '', label);
+        const input = el(type === 'select' || type === 'textarea' ? type : 'input');
+        if (input.tagName.toLowerCase() === 'input') input.type = type || 'text';
+        caption.htmlFor = input.id = 'staff-edit-' + key;
+        input.name = key;
+        inputs[key] = input;
+        group.append(caption, input);
+        fields.append(group);
+    }
+    const {userCode, ename, branchId, orgId, status, ordinal, userAddress} = inputs;
+    userCode.readOnly = !!row;
+    userCode.required = branchId.required = orgId.required = true;
+    userCode.autocomplete = 'off';
+    ename.autofocus = !!row;
+    userCode.autofocus = !row;
+    ordinal.step = '1';
+    status.append(new Option('启用', '1'), new Option('停用', '0'));
+    const error = el('div', 'error-message');
+    error.setAttribute('role', 'alert');
+    const addressStatus = el('div', 'muted staff-editor-status');
+    addressStatus.setAttribute('role', 'status');
+    fields.append(addressStatus, error);
+    const footer = el('div', 'material-dialog-footer');
+    const cancel = el('button', 'secondary', '取消');
+    cancel.type = 'button';
+    cancel.onclick = () => dialog.close();
+    const save = el('button', '', '保存');
+    save.type = 'submit';
+    save.disabled = true;
+    footer.append(cancel, save);
+    form.append(header, fields, footer);
+    dialog.append(form);
+    content.append(dialog);
+    dialog.onclose = () => dialog.remove();
+    dialog.oncancel = event => {
+        if (form.inert) event.preventDefault();
+    };
+    let branches = [];
+    let current = null;
+    let loadedAddress = '';
+    let addressRequest = 0;
+    const target = row ? {userId: row.userId, userCode: row.userCode, orgId: row.orgId} : {};
+
+    function setOptions(select, options, value, placeholder) {
+        select.replaceChildren(new Option(placeholder, ''), ...options.map(option => new Option(option.name || option.id, option.id)));
+        select.value = value;
+    }
+
+    function selectDepartment(value = '') {
+        const departments = branches.find(branch => branch.id === branchId.value)?.departments || [];
+        const options = [...departments];
+        if (row && value === row.orgId && branchId.value === current.branchId && !options.some(item => item.id === value)) {
+            options.push({id: value, name: row.orgName});
+        }
+        setOptions(orgId, options, value, '请选择科室');
+        return loadAddresses();
+    }
+
+    async function loadAddresses() {
+        const request = ++addressRequest;
+        const sameOrg = row && orgId.value === row.orgId;
+        const org = orgId.value;
+        loadedAddress = '';
+        setOptions(userAddress, [], '', '请选择收货地址');
+        userAddress.disabled = true;
+        addressStatus.textContent = '';
+        if (!org) {
+            save.disabled = false;
+            return;
+        }
+        const params = new URLSearchParams(sameOrg ? target : {orgId: org});
+        save.disabled = true;
+        addressStatus.textContent = '正在读取收货地址…';
+        try {
+            const data = await api(url + '/addresses?' + params);
+            if (request !== addressRequest || !dialog.open) return;
+            loadedAddress = data.selected || '';
+            const options = (data.options || []).map(item => ({id: item.id, name: item.address}));
+            if (loadedAddress && !options.some(item => item.id === loadedAddress)) {
+                options.push({id: loadedAddress, name: loadedAddress});
+            }
+            setOptions(userAddress, options, loadedAddress, '请选择收货地址');
+            userAddress.disabled = false;
+            addressStatus.textContent = '';
+        } catch (e) {
+            if (request !== addressRequest || !dialog.open) return;
+            addressStatus.textContent = e.message;
+            if (e.status === 401) {
+                dialog.close();
+                showLogin(e.message);
+            }
+        } finally {
+            if (request === addressRequest && dialog.open) save.disabled = false;
+        }
+    }
+
+    branchId.onchange = () => selectDepartment();
+    orgId.onchange = loadAddresses;
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (form.inert || save.disabled) return;
+        const payload = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value]));
+        payload.userCode = row ? row.userCode : userCode.value.trim();
+        payload.ordinal = ordinal.value === '' ? null : Number(ordinal.value);
+        if (row) {
+            payload.userId = row.userId;
+            payload.sourceOrgId = row.orgId;
+        }
+        const addressUnchanged = row && payload.orgId === row.orgId &&
+            (userAddress.disabled || payload.userAddress === loadedAddress);
+        if (addressUnchanged || !row && !payload.userAddress) {
+            delete payload.userAddress;
+        }
+        form.inert = true;
+        save.textContent = '保存中…';
+        error.textContent = '';
+        try {
+            const result = await api(url, {method: 'POST', body: JSON.stringify(payload)});
+            dialog.close();
+            await reload(result.warning);
+        } catch (e) {
+            if (e.status === 401) {
+                dialog.close();
+                showLogin(e.message);
+            } else error.textContent = e.message;
+        } finally {
+            form.inert = false;
+            save.textContent = '保存';
+        }
+    };
+
+    dialog.showModal();
+    fields.inert = true;
+    error.textContent = '正在读取人员资料…';
+    loadForm();
+
+    async function loadForm() {
+        try {
+            const data = await api(url + '/form?' + new URLSearchParams(target));
+            if (!dialog.open) return;
+            current = data.form;
+            branches = data.branches;
+            for (const [key, input] of Object.entries(inputs)) {
+                if (![branchId, orgId, userAddress].includes(input)) input.value = current[key] ?? '';
+            }
+            if (!row) {
+                userCode.minLength = data.minCodeLength;
+                userCode.maxLength = 20;
+                userCode.pattern = '[A-Za-z0-9_]{' + data.minCodeLength + ',20}';
+                userCode.title = '请输入 ' + data.minCodeLength + '–20 个字母、数字或下划线';
+            }
+            const defaultBranch = branches.find(branch => branch.departments.some(department => department.id === defaultOrg));
+            const branch = current.branchId || defaultBranch?.id || (branches.length === 1 ? branches[0].id : '');
+            const options = [...branches];
+            if (current.branchId && !options.some(item => item.id === current.branchId)) options.push({id: current.branchId});
+            setOptions(branchId, options, branch, '请选择院区');
+            branchId.disabled = orgId.disabled = !data.canTransfer;
+            error.textContent = '';
+            fields.inert = false;
+            await selectDepartment(current.orgId || defaultOrg);
+        } catch (e) {
+            if (!dialog.open) return;
+            if (e.status === 401) {
+                dialog.close();
+                showLogin(e.message);
+            } else error.textContent = e.message;
+        }
+    }
 }

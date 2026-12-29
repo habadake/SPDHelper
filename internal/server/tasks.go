@@ -14,9 +14,11 @@ import (
 type scheduledTask struct {
 	taskSettings
 	ID      string    `json:"id"`
+	Title   string    `json:"title"`
 	Next    time.Time `json:"next_run"`
 	Last    time.Time `json:"last_run"`
 	Result  string    `json:"result"`
+	Failed  bool      `json:"failed"`
 	Running bool      `json:"running"`
 	changed chan struct{}
 }
@@ -24,7 +26,9 @@ type scheduledTask struct {
 func (t *scheduledTask) reset(settings taskSettings) {
 	t.taskSettings = settings
 	t.Next = time.Time{}
-	if t.Enabled {
+	if t.Enabled && t.ID == adjustmentTask {
+		t.Next = time.Now()
+	} else if t.Enabled {
 		t.Next = time.Now().Add(time.Duration(t.Minutes) * time.Minute)
 	}
 	select {
@@ -39,7 +43,7 @@ func (s *Server) configureTasks(settings map[string]taskSettings) {
 	defer s.taskMu.Unlock()
 	s.tasksReady = true
 	for id, t := range s.tasks {
-		t.Last, t.Result = time.Time{}, ""
+		t.Last, t.Result, t.Failed = time.Time{}, "", false
 		t.reset(settings[id])
 	}
 }
@@ -54,7 +58,7 @@ func (s *Server) scheduledTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPut {
 		s.taskMu.Lock()
-		tasks := []scheduledTask{*s.tasks[snapshotTask], *s.tasks[importTask]}
+		tasks := []scheduledTask{*s.tasks[snapshotTask], *s.tasks[importTask], *s.tasks[adjustmentTask]}
 		s.taskMu.Unlock()
 		respond(w, 200, tasks)
 		return
@@ -65,29 +69,60 @@ func (s *Server) scheduledTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		Enabled  *bool  `json:"enabled"`
-		Minutes  int    `json:"interval_minutes"`
-		Username string `json:"username"`
+		Enabled       *bool              `json:"enabled"`
+		Minutes       int                `json:"interval_minutes"`
+		Username      string             `json:"username"`
+		NotifyEnabled *bool              `json:"notify_enabled"`
+		NotifyLevel   *notificationLevel `json:"notify_level"`
 	}
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	d.DisallowUnknownFields()
-	if d.Decode(&input) != nil || d.Decode(new(any)) != io.EOF || input.Enabled == nil {
-		respond(w, 400, map[string]string{"message": "任务设置格式无效"})
-		return
-	}
-	settings := taskSettings{Enabled: *input.Enabled, Minutes: input.Minutes, Username: strings.TrimSpace(input.Username)}
-	if !settings.valid(t.ID) {
-		respond(w, 400, map[string]string{"message": "请填写有效的分钟数，启用导入时须填写 SPD 账号"})
-		return
+	var settings taskSettings
+	if t.ID == adjustmentTask {
+		var priority struct {
+			Level notificationLevel `json:"notify_level"`
+		}
+		if d.Decode(&priority) != nil || d.Decode(new(any)) != io.EOF || !priority.Level.valid() {
+			respond(w, 400, map[string]string{"message": "调价单失败告警仅允许调整 Bark 通知等级"})
+			return
+		}
+		settings = adjustmentSettings(priority.Level)
+	} else {
+		if d.Decode(&input) != nil || d.Decode(new(any)) != io.EOF || input.Enabled == nil {
+			respond(w, 400, map[string]string{"message": "任务设置格式无效"})
+			return
+		}
+		settings = taskSettings{Enabled: *input.Enabled, Minutes: input.Minutes, Username: strings.TrimSpace(input.Username)}
+		if !settings.valid(t.ID) {
+			respond(w, 400, map[string]string{"message": "请填写有效的分钟数，启用导入时须填写 SPD 账号"})
+			return
+		}
+		if input.NotifyLevel != nil && !input.NotifyLevel.valid() {
+			respond(w, 400, map[string]string{"message": "请选择有效的 Bark 通知等级"})
+			return
+		}
 	}
 	s.taskMu.Lock()
+	if t.ID != adjustmentTask {
+		settings.NotifyEnabled, settings.NotifyLevel = t.NotifyEnabled, t.NotifyLevel
+		if input.NotifyEnabled != nil {
+			settings.NotifyEnabled = *input.NotifyEnabled
+		}
+		if input.NotifyLevel != nil {
+			settings.NotifyLevel = *input.NotifyLevel
+		}
+	}
 	if err := saveTask(s.Config.Server.DataDir, t.ID, settings); err != nil {
 		s.taskMu.Unlock()
 		log.Printf("保存定时任务失败：%v", err)
 		respond(w, 500, map[string]string{"message": "保存失败，请检查数据目录权限"})
 		return
 	}
-	t.reset(settings)
+	if settings.Enabled != t.Enabled || settings.Minutes != t.Minutes || settings.Username != t.Username {
+		t.reset(settings)
+	} else {
+		t.taskSettings = settings
+	}
 	updated := *t
 	s.taskMu.Unlock()
 	respond(w, 200, updated)
@@ -136,7 +171,7 @@ func (s *Server) runDueTask(ctx context.Context, t *scheduledTask) {
 	}
 	t.Running = true
 	t.Next = time.Time{}
-	username := t.Username
+	username, priority := t.Username, t.NotifyLevel
 	s.taskMu.Unlock()
 
 	result := "刷新成功"
@@ -147,24 +182,36 @@ func (s *Server) runDueTask(ctx context.Context, t *scheduledTask) {
 	case importTask:
 		err = s.SPD.ImportBranchGoods(ctx, username)
 		result = "已提交"
+	case adjustmentTask:
+		result, err = s.checkAdjustmentFailures(ctx, priority)
 	}
 	if err != nil {
-		result = "执行失败"
+		if t.ID != adjustmentTask {
+			result = "执行失败"
+		}
 		if ctx.Err() == nil {
 			if t.ID == importTask {
 				log.Printf("院区产品一键导入失败：%v", err)
 			} else {
-				log.Printf("耗材全量快照刷新失败 (%T)", err)
+				log.Printf("%s：%s (%T)", t.Title, result, err)
 			}
 		}
 	} else if t.ID == importTask {
 		log.Print("院区产品一键导入已提交")
 	}
 	s.taskMu.Lock()
-	defer s.taskMu.Unlock()
 	t.Running = false
-	t.Last, t.Result = time.Now(), result
+	t.Last, t.Result, t.Failed = time.Now(), result, err != nil
 	if t.Enabled && t.Next.IsZero() {
 		t.Next = t.Last.Add(time.Duration(t.Minutes) * time.Minute)
+	}
+	// The adjustment monitor sends only failure events, never a polling result.
+	notify, level := t.ID != adjustmentTask && t.NotifyEnabled, t.NotifyLevel
+	s.taskMu.Unlock()
+
+	if notify && ctx.Err() == nil {
+		if err := s.sendNotification(ctx, t.Title, result, level); err != nil && ctx.Err() == nil {
+			log.Printf("定时任务 %s 的 Bark 通知发送失败：%v", t.Title, err)
+		}
 	}
 }

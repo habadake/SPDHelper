@@ -432,7 +432,7 @@ test('logistics filters share the pickers and page the entire result locally wit
  h.context.api=async(path,opts)=>{
   if(path==='/api/logistics/suppliers')return {suppliers:[{id:'c1',name:'甲公司'},{id:'c2',name:'乙公司'}]};
   if(path==='/api/dept-import/departments')return {departments:[{id:'d1',name:'一科'},{id:'d2',name:'二科'},{id:'d3',name:'门诊'}]};
-  if(path==='/api/table-layout/logistics')return {sort:'id',direction:1};
+     if (path === '/api/table-layout/logistics') return {sort: 'id', direction: 1, hidden: ['in_stock_kind']};
   assert.equal(path,'/api/logistics/query');
   requests.push(JSON.parse(opts.body));
   return {rows:Array.from({length:51},(_,i)=>({id:String(51-i),qty:'-2',in_price:'1.25',amount:'-2.50'}))};
@@ -444,7 +444,9 @@ test('logistics filters share the pickers and page the entire result locally wit
  const form=page.querySelectorAll('form')[0],inputs=form.querySelectorAll('input');
  const search=inputs.find(v=>v.placeholder?.includes('科室'));
  search.value='科';search.listeners.input[0]();
- const all=inputs.find(v=>v.type==='checkbox');all.checked=true;all.onchange();
+    const all = form.querySelectorAll('fieldset')[0].querySelectorAll('input').find(v => v.type === 'checkbox');
+    all.checked = true;
+    all.onchange();
  const combo=inputs.find(v=>v.id==='logistics-filter-supplier');
  combo.focus();combo.value='乙';combo.listeners.input[0]({stopPropagation(){}});
  form.querySelectorAll('div').find(v=>v.id==='logistics-supplier-options').children[1].onclick();
@@ -454,7 +456,10 @@ test('logistics filters share the pickers and page the entire result locally wit
  assert.equal(requests[0].supplier_id,'c2');assert.equal(requests[0].kind,'2');
  const grid=page.children[1];
  assert.equal(grid.querySelectorAll('input').length,0);
- const header=grid.querySelectorAll('th').map(th=>th.children[0]?.textContent);
+    const headers = grid.querySelectorAll('th').slice(1);
+    const header = headers.map(th => th.children[0]?.textContent);
+    assert.deepEqual(header.slice(0, 3), ['单号', '科室', '领用人']);
+    assert.deepEqual(headers.slice(0, 3).map(th => th.style.left), ['var(--pin-1)', 'var(--pin-2)', undefined]);
  assert.deepEqual(header.slice(-3),['数量','单价','金额']);
  const rows=()=>grid.querySelectorAll('tbody')[0].children;
  assert.equal(rows().length,50);assert.equal(rows()[0].children[1].textContent,'51');
@@ -550,6 +555,16 @@ test('logistics summary exports all pages in visible column order and leaves det
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/logistics.js'),'utf8'),h.context);
  vm.runInContext('renderLogistics(page)',h.context);await settle();
  const [form,grid]=page.children;
+    assert.ok(form.className.split(' ').includes('filter-panel'));
+    const lock = form.children[0].querySelectorAll('input').find(input => input.type === 'checkbox');
+    assert.equal(lock.checked, false);
+    lock.checked = true;
+    lock.onchange();
+    assert.ok(form.className.split(' ').includes('filter-locked'));
+    assert.match(h.context.document.cookie, /spdhelper_logistics_filter_locked=1/);
+    lock.checked = false;
+    lock.onchange();
+    assert.ok(!form.className.split(' ').includes('filter-locked'));
  const buttons=grid.children[0].querySelectorAll('button');
  assert.deepEqual(buttons.map(b=>b.textContent),['字段设置','导出汇总','导出']);
  const [,summary,detail]=buttons;
@@ -562,17 +577,19 @@ test('logistics summary exports all pages in visible column order and leaves det
  await pending;
  assert.equal(h.exports[0].url,'/api/table-export');
  const {columns,rows:totals}=h.exports[0].body;
- assert.deepEqual(columns,['金额','产品 ID','数量','科室','领用人','产品名称','单位','分类','单价']);
+    assert.deepEqual(columns, ['科室', '领用人', '金额', '产品 ID', '数量', '产品名称', '单位', '分类', '单价']);
  assert.equal(totals.length,6);
- assert.deepEqual(totals[0],['5.16','001','4.3','一科','申请人甲','纸张','包','办公','1.2']);
- assert.deepEqual(totals.slice(1).map(r=>[r[3],r[1],r[8],r[4]]),[
+    assert.deepEqual(totals[0], ['一科', '申请人甲', '5.16', '001', '4.3', '纸张', '包', '办公', '1.2']);
+    assert.deepEqual(totals.slice(1).map(r => [r[0], r[3], r[8], r[1]]), [
   ['二科','001','1.2','申请人甲'],['一科','002','1.2','申请人甲'],['一科','001','1.25','申请人甲'],['一科','001','1.2','申请人甲'],['一科','001','1.2','申请人乙']]);
  await detail.onclick();
  assert.deepEqual(filenames,['后勤报表汇总.xlsx','后勤报表.xlsx']);
  assert.equal(h.exports[1].body.rows.length,56);
  assert.equal(h.exports[1].body.rows[55][h.exports[1].body.columns.indexOf('领用人')],'申请人乙');
- assert.deepEqual(h.exports[1].body.columns.slice(0,6),['单号','金额','类型','产品 ID','数量','出入库时间']);
- assert.deepEqual(h.exports[1].body.rows[50].slice(0,6),['51','-0.840000','退还入库','001','-0.70','2026-12-26']);
+    assert.deepEqual(h.exports[1].body.columns.slice(0, 8), ['单号', '类型', '科室', '领用人', '金额', '产品 ID', '数量', '出入库时间']);
+    assert.deepEqual(h.exports[1].body.rows[50].slice(0, 8), ['51', '退还入库', '一科', '申请人甲', '-0.840000', '001', '-0.70', '2026-12-26']);
+    const headers = grid.querySelectorAll('th').slice(1, 5);
+    assert.deepEqual(headers.map(th => th.style.left), ['var(--pin-1)', 'var(--pin-2)', 'var(--pin-3)', undefined]);
  form.querySelectorAll('button').find(b=>b.textContent==='重置').onclick();
  assert.ok(summary.disabled&&detail.disabled);
 });
@@ -897,17 +914,17 @@ test('科室管理全量展示，新增和编辑弹窗保存后刷新', async ()
     assert.equal(reads, 3);
 });
 
-test('科室人员管理在本地筛选和分页，仅确认后重置当前行的密码', async () => {
+test('科室人员管理按科室、姓名和账号组合筛选，仅确认后重置当前行的密码', async () => {
     const h = pageHarness();
     await settle();
     const page = new Element('section');
     page.root = true;
-    const rows = Array.from({length: 51}, (_, i) => ({
+    const rows = Array.from({length: 52}, (_, i) => ({
         userId: 'u' + i,
         userCode: 'test' + i,
         ename: '人员' + i,
-        orgId: i === 50 ? 'b' : 'a',
-        orgName: i === 50 ? '二科' : '一科',
+        orgId: i < 50 ? 'a' : i === 50 ? 'b' : 'c',
+        orgName: i < 50 ? '一科' : i === 50 ? '二科' : '三科',
         job: '护士'
     }));
     let reads = 0, confirmed = false;
@@ -939,18 +956,63 @@ test('科室人员管理在本地筛选和分页，仅确认后重置当前行�
     assert.equal(body().children.length, 50);
     assert.equal(body().querySelectorAll('input').length, 0);
     grid.querySelectorAll('button').find(b => b.textContent === '下一页').onclick();
-    assert.equal(body().children.length, 1);
-    const select = grid.children[0].querySelectorAll('select')[0];
-    select.value = 'a';
-    select.onchange();
+    assert.equal(body().children.length, 2);
+    const [toolbar] = grid.children;
+    const toggle = toolbar.querySelectorAll('button').find(b => b.id === 'staff-department');
+    const popup = toolbar.querySelectorAll('div').find(node => node.className === 'dept-picker-popup');
+    const list = popup.querySelectorAll('div').find(node => node.className === 'dept-picker-list');
+    const [search] = popup.querySelectorAll('input');
+    assert.equal(popup.hidden, true);
+    toggle.onclick();
+    assert.equal(popup.hidden, false);
+
+    function chooseDepartment(query) {
+        search.value = query;
+        search.listeners.input[0]();
+        const matches = list.querySelectorAll('input');
+        assert.equal(matches.length, 1);
+        matches[0].checked = true;
+        matches[0].onchange();
+    }
+
+    chooseDepartment('一科');
     assert.equal(body().children.length, 50);
-    select.value = 'b';
-    select.onchange();
-    assert.equal(body().children.length, 1);
+    chooseDepartment('b');
+    assert.equal(toggle.textContent, '已选 2 个科室');
+    assert.equal(body().children.length, 50);
+    grid.querySelectorAll('button').find(b => b.textContent === '下一页').onclick();
+    assert.deepEqual(body().children.map(row => row.children[1].textContent), ['test50']);
+    const name = toolbar.querySelectorAll('input').find(input => input.name === 'ename');
+    const account = toolbar.querySelectorAll('input').find(input => input.name === 'userCode');
+
+    function searchStaff(input, query) {
+        input.value = query;
+        input.listeners.input[0]();
+    }
+
+    const accounts = () => body().children.map(row => row.children[1].textContent);
+    searchStaff(name, '  员5  ');
+    assert.deepEqual(accounts(), ['test5', 'test50']);
+    searchStaff(account, ' EST50 ');
+    assert.deepEqual(accounts(), ['test50']);
+    searchStaff(name, '员4');
+    assert.equal(body().querySelectorAll('button').length, 0);
+    searchStaff(name, '');
+    assert.deepEqual(accounts(), ['test50']);
     assert.equal(reads, 1);
+    rows.splice(0, 50);
+    await toolbar.querySelectorAll('button').find(b => b.textContent === '刷新').onclick();
+    assert.equal(toggle.textContent, '二科');
+    assert.equal(body().children.length, 1);
+    popup.querySelectorAll('button').find(b => b.textContent === '清空').onclick();
+    assert.equal(toggle.textContent, '全部科室（可多选）');
+    assert.deepEqual(accounts(), ['test50']);
+    searchStaff(account, '');
+    assert.equal(body().children.length, 2);
+    chooseDepartment('二科');
     const [edit, reset] = body().querySelectorAll('button');
     assert.equal(edit.textContent, '编辑');
-    assert.equal(edit.disabled, true);
+    assert.equal(edit.disabled, false);
     assert.equal(reset.textContent, '重置密码');
     await reset.onclick();
     assert.equal(writes.length, 0);
@@ -960,48 +1022,234 @@ test('科室人员管理在本地筛选和分页，仅确认后重置当前行�
     assert.match(h.alerts.at(-1), /新密码为：mock-password/);
 });
 
-test('定时任务分别保存并保留另一项的待保存修改', async () => {
+test('科室人员新增与编辑共用表单，编辑锁定账号并提交原账号', async () => {
     const h = pageHarness();
     await settle();
     const page = new Element('section'), writes = [];
+    page.root = true;
+    const row = {userId: 'u1', userCode: 'staff1', ename: '甲', orgId: 'd1', orgName: '一科'};
+    h.context.api = async (url, options) => {
+        if (options?.method === 'POST') {
+            assert.equal(url, '/api/department-staff');
+            writes.push(JSON.parse(options.body));
+            return {warning: ''};
+        }
+        if (url === '/api/table-layout/dept-staff') return null;
+        if (url === '/api/department-staff') return {rows: [row], canAdd: true};
+        if (url.startsWith('/api/department-staff/addresses?')) {
+            return {options: [{id: 'a1', address: '一号楼'}], selected: url.includes('userId=u1') ? 'a1' : ''};
+        }
+        assert.ok(url.startsWith('/api/department-staff/form?'));
+        return {
+            form: url.includes('userId=u1') ? {...row, branchId: 'b1', status: '1'} : {status: '1'},
+            branches: [{id: 'b1', name: '主院区', departments: [{id: 'd1', name: '一科'}]}],
+            canTransfer: true,
+            minCodeLength: 6
+        };
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/departments.js'), 'utf8'), h.context);
+    h.context.renderDepartmentStaff(page);
+    await settle();
+    const add = page.querySelectorAll('button').find(button => button.textContent === '新增');
+    assert.equal(add.disabled, false);
+    const currentForm = () => page.querySelectorAll('form').at(-1);
+    const field = key => [...currentForm().querySelectorAll('input'), ...currentForm().querySelectorAll('select')].find(input => input.name === key);
+    const submit = () => currentForm().onsubmit({
+        preventDefault() {
+        }
+    });
+    add.onclick();
+    await settle();
+    assert.equal(field('userCode').readOnly, false);
+    field('userCode').value = 'new001';
+    field('orgId').value = 'd1';
+    await field('orgId').onchange();
+    field('userAddress').value = 'a1';
+    await submit();
+    assert.equal(writes[0].userId, undefined);
+    assert.equal(writes[0].userCode, 'new001');
+    assert.equal(writes[0].branchId, 'b1');
+    assert.equal(writes[0].orgId, 'd1');
+    assert.equal(writes[0].userAddress, 'a1');
+    page.querySelectorAll('button').find(button => button.textContent === '编辑').onclick();
+    await settle();
+    assert.equal(field('userCode').readOnly, true);
+    assert.equal(field('userCode').value, 'staff1');
+    field('userCode').value = 'altered';
+    field('ename').value = '甲改';
+    await submit();
+    assert.equal(writes[1].userId, 'u1');
+    assert.equal(writes[1].sourceOrgId, 'd1');
+    assert.equal(writes[1].userCode, 'staff1');
+    assert.equal(writes[1].ename, '甲改');
+    assert.equal(writes[1].userAddress, undefined);
+});
+
+test('定时任务自动保存，连续编辑按顺序提交，各项任务独立处理', async () => {
+    const h = pageHarness();
+    await settle();
+    const page = new Element('section'), writes = [], timers = new Map();
+    let timerID = 0, finishSnapshot, failSnapshot = false;
+    h.context.setTimeout = callback => {
+        timers.set(++timerID, callback);
+        return timerID;
+    };
+    h.context.clearTimeout = id => timers.delete(id);
     h.context.api = async (url, options) => {
         if (url === '/api/scheduled-tasks') return [
-            {id: 'material-snapshot', enabled: true, interval_minutes: 30, next_run: new Date()},
-            {id: 'branch-import', enabled: false, interval_minutes: 30}
+            {id: 'material-snapshot', title: '耗材全量更新', enabled: true, interval_minutes: 30, next_run: new Date()},
+            {
+                id: 'branch-import',
+                title: '院区产品一键导入',
+                enabled: false,
+                interval_minutes: 30,
+                notify_enabled: true,
+                notify_level: 'passive'
+            },
+            {
+                id: 'adjustment-failure',
+                title: '调价单失败告警',
+                enabled: true,
+                interval_minutes: 1,
+                notify_enabled: true,
+                notify_level: 'active',
+                next_run: new Date()
+            }
         ];
         const settings = JSON.parse(options.body);
         writes.push([url, options.method, settings]);
+        if (settings.interval_minutes === 45 && url.endsWith('/material-snapshot')) {
+            await new Promise(resolve => finishSnapshot = resolve);
+        }
+        if (failSnapshot && url.endsWith('/material-snapshot')) throw new Error('保存失败');
         return {...settings, next_run: new Date()};
     };
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/scheduled-tasks.js'), 'utf8'), h.context);
     h.context.renderScheduledTasks(page);
     await settle();
-    const [refresh, saveSnapshot, saveImport] = page.querySelectorAll('button');
-    const [snapshot, branch] = page.querySelectorAll('form');
-    assert.equal(page.querySelectorAll('form').length, 2);
-    assert.ok(saveSnapshot.disabled && saveImport.disabled);
-    const [enabled, interval, account] = branch.querySelectorAll('input');
+    const [refresh] = page.querySelectorAll('button');
+    const [snapshot, branch, alert] = page.querySelectorAll('form');
+    assert.equal(page.querySelectorAll('button').length, 1);
+    const [interval, enabled, account, branchNotify] = branch.querySelectorAll('input');
+    const [branchLevel] = branch.querySelectorAll('select');
+    assert.equal(interval.parent.parent.parent.className, 'panel-heading');
+    assert.equal(enabled.parent.tagName, 'label');
+    assert.equal(enabled.parent.textContent, '启用');
+    assert.equal(enabled.parent.parent.className, 'panel-heading');
+    assert.equal(account.parent.parent.className, 'schedule-body');
+    assert.equal(branchNotify.checked, true);
+    assert.equal(branchLevel.value, 'passive');
+    assert.equal(branchLevel.disabled, false);
+    interval.valueAsNumber = 30;
     enabled.checked = true;
-    account.value = ' worker ';
-    interval.valueAsNumber = 15;
-    branch.oninput();
+    await enabled.onchange();
     assert.ok(account.required);
-    const [active, minutes] = snapshot.querySelectorAll('input');
+    assert.equal(writes.length, 0);
+
+    const [minutes, active, notify] = snapshot.querySelectorAll('input');
+    const [level] = snapshot.querySelectorAll('select');
+    assert.equal(notify.type, 'checkbox');
+    assert.equal(notify.parent.parent.parent.className, 'schedule-body');
+    assert.equal(level.parent.parent.parent.className, 'schedule-body');
+    assert.equal(level.disabled, true);
+    assert.equal(level.value, 'active');
+    assert.deepEqual(level.querySelectorAll('option').map(option => option.value), ['passive', 'active', 'timeSensitive', 'critical']);
+    minutes.valueAsNumber = 0;
+    await minutes.onchange();
+    assert.equal(writes.length, 0);
     active.checked = false;
     minutes.valueAsNumber = 45;
-    snapshot.oninput();
-    await branch.onsubmit({
-        preventDefault() {
-        }
-    });
-    assert.ok(refresh.disabled && saveImport.disabled && !saveSnapshot.disabled);
-    await snapshot.onsubmit({
-        preventDefault() {
-        }
-    });
+    const firstSave = active.onchange();
+    assert.ok(refresh.disabled);
+    assert.equal(writes.length, 1);
+
+    minutes.valueAsNumber = 5;
+    minutes.oninput();
+    minutes.valueAsNumber = 50;
+    minutes.oninput();
+    assert.equal(timers.size, 1);
+    await [...timers.values()][0]();
+    assert.equal(writes.length, 1);
+
+    account.value = ' worker ';
+    interval.valueAsNumber = 15;
+    account.oninput();
+    await [...timers.values()][0]();
+    assert.ok(refresh.disabled);
+    assert.equal(writes.length, 2);
+
+    finishSnapshot();
+    await firstSave;
     assert.equal(refresh.disabled, false);
     assert.deepEqual(writes, [
-        ['/api/scheduled-tasks/branch-import', 'PUT', {enabled: true, interval_minutes: 15, username: 'worker'}],
-        ['/api/scheduled-tasks/material-snapshot', 'PUT', {enabled: false, interval_minutes: 45}]
+        ['/api/scheduled-tasks/material-snapshot', 'PUT', {
+            enabled: false,
+            interval_minutes: 45,
+            notify_enabled: false,
+            notify_level: 'active'
+        }],
+        ['/api/scheduled-tasks/branch-import', 'PUT', {
+            enabled: true,
+            interval_minutes: 15,
+            username: 'worker',
+            notify_enabled: true,
+            notify_level: 'passive'
+        }],
+        ['/api/scheduled-tasks/material-snapshot', 'PUT', {
+            enabled: false,
+            interval_minutes: 50,
+            notify_enabled: false,
+            notify_level: 'active'
+        }]
     ]);
+
+    const message = snapshot.querySelectorAll('span').find(node => node.className === 'schedule-note');
+    failSnapshot = true;
+    active.checked = true;
+    await active.onchange();
+    assert.equal(message.textContent, '保存失败');
+    assert.equal(refresh.disabled, false);
+    failSnapshot = false;
+    minutes.valueAsNumber = 60;
+    await minutes.onchange();
+    assert.equal(message.textContent, '已保存');
+    assert.deepEqual(writes.at(-1)[2], {
+        enabled: true,
+        interval_minutes: 60,
+        notify_enabled: false,
+        notify_level: 'active'
+    });
+
+    notify.checked = true;
+    await notify.onchange();
+    assert.equal(level.disabled, false);
+    assert.deepEqual(writes.at(-1)[2], {
+        enabled: true,
+        interval_minutes: 60,
+        notify_enabled: true,
+        notify_level: 'active'
+    });
+    level.value = 'critical';
+    await level.onchange();
+    assert.deepEqual(writes.at(-1)[2], {
+        enabled: true,
+        interval_minutes: 60,
+        notify_enabled: true,
+        notify_level: 'critical'
+    });
+    notify.checked = false;
+    await notify.onchange();
+    assert.equal(level.disabled, true);
+    assert.deepEqual(writes.at(-1)[2], {
+        enabled: true,
+        interval_minutes: 60,
+        notify_enabled: false,
+        notify_level: 'critical'
+    });
+    assert.equal(alert.querySelectorAll('input').length, 0);
+    const [priority] = alert.querySelectorAll('select');
+    assert.equal(priority.disabled, false);
+    priority.value = 'timeSensitive';
+    await priority.onchange();
+    assert.deepEqual(writes.at(-1), ['/api/scheduled-tasks/adjustment-failure', 'PUT', {notify_level: 'timeSensitive'}]);
 });

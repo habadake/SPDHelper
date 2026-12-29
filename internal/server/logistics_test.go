@@ -21,6 +21,10 @@ func TestLogisticsFilters(t *testing.T) {
 	if len(args) != 12 || strings.Contains(q, f.Supplier) {
 		t.Fatal(args)
 	}
+	if strings.Count(q, "LEFT JOIN lmm_dept_buy_main req ON s.out_stock_kind = 20 AND req.id = s.source_bill_id") != 1 ||
+		strings.Count(q, "COALESCE(req.fillter,'') AS receiver") != 1 {
+		t.Fatal(q)
+	}
 	for i := 0; i < len(args); i += 3 {
 		if !reflect.DeepEqual(args[i:i+3], []any{f.Start, "2024-03-01", f.Supplier}) {
 			t.Fatal(args)
@@ -38,7 +42,8 @@ func TestLogisticsFilters(t *testing.T) {
 	f.Goods = "["
 	f.StockKind = "-21"
 	q, args, err = f.query()
-	if err != nil || strings.Contains(q, "UNION ALL") || !strings.Contains(q, "s.in_dept_id IN (?,?)") || !strings.Contains(q, "s.status IN (20,30,60)") ||
+	if err != nil || strings.Contains(q, "UNION ALL") || strings.Contains(q, "lmm_dept_buy_main") ||
+		!strings.Contains(q, "s.in_dept_id IN (?,?)") || !strings.Contains(q, "s.status IN (20,30,60)") ||
 		!reflect.DeepEqual(args, []any{f.Start, "2024-03-01", "21", "d1", "d2", f.Supplier, "%12%", "%[%", "%[%", "%[%"}) {
 		t.Fatal(q, args, err)
 	}

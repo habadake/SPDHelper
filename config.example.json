@@ -1,5 +1,7 @@
 {
     "github_repository_url": "",
+  "bark_url": "",
+  "bark_icon_url": "",
     "server":  {
                    "listen":  ":8080",
                    "cookie_secure":  false,

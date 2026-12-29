@@ -121,6 +121,7 @@ class LayoutTable {
         pageSize = 50,
         loadPage = null,
         pinnedColumns = 0,
+      lockedColumns = pinnedColumns,
         sortable = true,
         exportAll = null
     } = {}) {
@@ -128,7 +129,7 @@ class LayoutTable {
     this.setFields(fields);
     this.actions = actions;
     this.pinnedColumns = pinnedColumns;
-    this.lockedCount = Math.max(1, pinnedColumns);
+      this.lockedCount = Math.max(1, pinnedColumns, lockedColumns);
     this.rows = [];
     this.root = el('div', 'panel layout-table');
     this.showSelectAll = showSelectAll;
@@ -295,12 +296,15 @@ class LayoutTable {
     const widths = new TableColumnWidths(table, this.wrap);
     const fields=this.visible();
     const firstData = this.showSelectAll ? 2 : 1;
-    widths.pinnedCount = this.pinnedColumns ? firstData + this.pinnedColumns : 0;
+    const pinned = new Map(this.order.slice(0, this.pinnedColumns)
+        .filter(key => !this.hidden.includes(key))
+        .map((key, index) => [key, firstData + index]));
+    widths.pinnedCount = pinned.size ? firstData + pinned.size : 0;
     const pin = (cell, field) => {
-      const index = this.order.indexOf(field.key);
-      if (index >= this.pinnedColumns) return;
+      const index = pinned.get(field.key);
+      if (index === undefined) return;
       cell.style.position = "sticky";
-      cell.style.left = `var(--pin-${firstData + index})`;
+      cell.style.left = `var(--pin-${index})`;
       cell.style.zIndex = cell.tagName === "TH" ? 3 : 1;
     };
     widths.add(76);header.append(el('th','row-number-column','序号'));

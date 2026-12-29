@@ -1791,7 +1791,7 @@ select:focus {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .filter-panel:not(.filter-locked):not(:hover):not(:has(:focus-visible)) > .material-filters {
+  .filter-panel:not(.filter-locked):not(:hover):not(:has(:focus-visible)) > :is(.material-filters, .logistics-filters) {
     display: none;
   }
 
@@ -2647,10 +2647,47 @@ select:focus {
     display: none;
 }
 
-#staff-department {
-    height: 30px;
-    min-width: 160px;
-    max-width: min(320px, 100%);
+.layout-table.department-staff-table {
+  overflow: visible;
+}
+
+.staff-department-filter {
+  width: min(240px, 100%);
+}
+
+.staff-text-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: min(170px, 100%);
+  white-space: nowrap;
+}
+
+.staff-text-filter input {
+  height: 36px;
+  min-width: 0;
+}
+
+.staff-editor {
+  width: min(680px, calc(100vw - 32px));
+}
+
+.staff-editor .department-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+}
+
+.staff-editor .filter-field textarea {
+  width: 100%;
+  min-height: 70px;
+  resize: vertical;
+}
+
+.staff-editor :is(.error-message, .staff-editor-status) {
+  grid-column: 1 / -1;
+}
+
+.staff-editor-status:empty {
+  display: none;
 }
 
 .schedules {
@@ -2668,7 +2705,7 @@ select:focus {
     font-weight: 600;
 }
 
-.schedules p, .schedule-note, .schedule-history {
+.schedules p, .schedule-note, .schedule-history, .schedule-interval, .schedule-account, .schedule-notifications {
     color: #62728a;
     line-height: 1.7;
     font-size: 13px;
@@ -2681,9 +2718,10 @@ select:focus {
 .schedule-list {
     display: grid;
     gap: 16px;
+  margin-top: 16px;
 }
 
-.schedule-row, .schedule-fields, .schedule-history, .schedule-toggle {
+.schedule-row, .schedule-options, .schedule-history, .schedule-interval, .schedule-notifications {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
@@ -2694,36 +2732,69 @@ select:focus {
     justify-content: space-between;
 }
 
-.schedule-badge {
-    background: #edf1f6;
-    color: #52647a;
-    font-size: 12px;
-    padding: 4px 12px;
-    border-radius: 14px;
+.schedule-card > .panel-heading {
+  gap: 16px;
+  padding: 12px 22px;
 }
 
-.schedule-badge.active {
-    background: #e3f6ee;
-    color: #107350;
+.schedule-interval {
+  flex-wrap: nowrap;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.schedule-interval input {
+  width: 8rem;
+  height: 36px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .schedule-card:not(:hover):not(:has(:focus-visible)) > .schedule-body {
+    display: none;
+  }
+
+  .schedule-card:not(:hover):not(:has(:focus-visible)) > .panel-heading {
+    border-bottom: 0;
+  }
 }
 
 .schedule-body {
     padding: 10px 22px 16px;
 }
 
-.schedule-fields label {
-    font-size: 13px;
+.schedule-account {
+    display: block;
+  width: min(260px, 100%);
 }
 
-.schedule-fields input:not([type=checkbox]) {
-    display: block;
+.schedule-account input {
     height: 36px;
     margin-top: 7px;
 }
 
+.schedule-notifications {
+  margin-top: 12px;
+}
+
+.schedule-level {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.schedule-level select {
+  width: auto;
+  min-width: 7rem;
+  height: 36px;
+}
+
 .schedule-toggle {
-    gap: 9px;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 6px;
     cursor: pointer;
+  font-size: 13px;
 }
 
 .schedule-toggle input {
@@ -2734,7 +2805,7 @@ select:focus {
 }
 
 .schedule-history {
-    margin: 18px 0 14px;
+  margin-top: 16px;
     padding: 10px 14px;
     background: #f6f9fc;
     border-radius: 4px;
@@ -2742,6 +2813,10 @@ select:focus {
 
 .schedule-history span {
     flex: 1 1 260px;
+}
+
+.schedule-history .schedule-running {
+  flex-basis: 100%;
 }
 
 .schedules .failed {

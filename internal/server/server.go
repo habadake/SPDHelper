@@ -98,8 +98,9 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 		loginSlots: make(chan struct{}, 4), exportSlots: make(chan struct{}, 1),
 		materialPreload: make(chan struct{}, 1),
 		tasks: map[string]*scheduledTask{
-			snapshotTask: {ID: snapshotTask, changed: make(chan struct{}, 1)},
-			importTask:   {ID: importTask, changed: make(chan struct{}, 1)},
+			snapshotTask:   {ID: snapshotTask, Title: "耗材全量更新", changed: make(chan struct{}, 1)},
+			importTask:     {ID: importTask, Title: "院区产品一键导入", changed: make(chan struct{}, 1)},
+			adjustmentTask: {ID: adjustmentTask, Title: "调价单失败告警", changed: make(chan struct{}, 1)},
 		},
 	}
 	if settings, err := loadTasks(c.Server.DataDir, configPath); err != nil {
@@ -194,6 +195,9 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("PUT /api/materials/layout", s.materialLayout)
 	mux.HandleFunc("GET /api/departments", s.departments)
 	mux.HandleFunc("GET /api/department-staff", s.departmentStaff)
+	mux.HandleFunc("GET /api/department-staff/form", s.departmentStaff)
+	mux.HandleFunc("GET /api/department-staff/addresses", s.departmentStaff)
+	mux.HandleFunc("POST /api/department-staff", s.departmentStaff)
 	mux.HandleFunc("POST /api/department-staff/reset-password", s.departmentStaff)
 	mux.HandleFunc("POST /api/departments", s.departments)
 	mux.HandleFunc("GET /api/dept-import/departments", s.importDepartments)

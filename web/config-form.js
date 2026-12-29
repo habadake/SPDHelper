@@ -43,6 +43,10 @@ const configGroups = [
   ]],
   ['', '软件更新', [
     ['github_repository_url', 'GitHub 仓库地址', 'url', '用于检查公开仓库的正式 Release。留空关闭更新检查。', 'https://github.com/owner/repo']
+  ]],
+  ['', '通知告警', [
+    ['bark_url', 'BARK URL', 'password', '填写包含设备密钥的 Bark 推送地址。留空时调价单失败告警将等待补发，其他任务不推送。'],
+    ['bark_icon_url', '告警图标 URL', 'url', '启用 Bark 通知时，填写接收设备可以访问的完整图片地址。', 'https://spd.example.com/favicon.png']
   ]]
 ];
 

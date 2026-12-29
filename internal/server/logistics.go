@@ -79,23 +79,27 @@ func (f logisticsFilter) query() (string, []any, error) {
 		}
 		// The original department parameter only matches receiving departments
 		// on issue bills. The other three branches require an empty parameter.
-		if len(f.Departments) > 0 && !(b.kind == "2" && b.table == "out") {
+		isDepartmentIssue := b.kind == "2" && b.table == "out"
+		if len(f.Departments) > 0 && !isDepartmentIssue {
 			continue
+		}
+		receiver := "''"
+		requisitionJoin := ""
+		if isDepartmentIssue && f.StockKind != "-21" {
+			// SPD's sourceName is the requester's name on the source requisition.
+			// A left join keeps issues whose original requisition is unavailable.
+			receiver = "COALESCE(req.fillter,'')"
+			requisitionJoin = "\nLEFT JOIN lmm_dept_buy_main req ON s.out_stock_kind = 20 AND req.id = s.source_bill_id"
 		}
 		// The SPD batch and category mapping tables have no indexes on the
 		// join keys. MySQL's unlimited LIMIT prevents derived table merging,
 		// allowing temporary indexes without dropping unmatched or duplicate rows.
-		receiver := "''"
-		if b.table == "out" {
-			// The original out-stock list's sourceName is the requisition filler.
-			receiver = "COALESCE((SELECT fillter FROM lmm_dept_buy_main WHERE id = s.source_bill_id),'')"
-		}
 		q := fmt.Sprintf(`SELECT s.id, %[1]s AS in_stock_kind, COALESCE(s.%[2]s_dept_name,'') AS dept_name, %[6]s AS receiver,
  DATE_FORMAT(IFNULL(s.audit_date,s.fill_date),'%%Y-%%m-%%d %%T') AS audit_date,
  COALESCE(sb.goods_id,'') AS goods_id, COALESCE(gi.goods_name,''), COALESCE(gi.goods_gg,''), COALESCE(gi.unit,''),
  COALESCE(lkc.cname,''), COALESCE(bci.cname,''),
  %[3]s AS qty, sb.in_price, %[3]s * sb.in_price AS amount
-FROM lmm_%[4]s_stock s
+FROM lmm_%[4]s_stock s%[7]s
 LEFT JOIN (SELECT bill_id, goods_id, prov_id, qty, in_price
            FROM lmm_%[4]s_stock_batch LIMIT 18446744073709551615) sb ON s.id = sb.bill_id
 LEFT JOIN lmm_goods_info gi ON sb.goods_id = gi.id
@@ -104,7 +108,7 @@ LEFT JOIN (SELECT goods_id, kind_code_id
 LEFT JOIN lmm_kind_code lkc ON lkg.kind_code_id = lkc.id
 LEFT JOIN bas_company_info bci ON sb.prov_id = bci.id
 WHERE %[5]s
- AND IFNULL(s.audit_date,s.fill_date) >= ? AND IFNULL(s.audit_date,s.fill_date) < ?`, b.label, b.dept, b.qty, b.table, b.condition, receiver)
+ AND IFNULL(s.audit_date,s.fill_date) >= ? AND IFNULL(s.audit_date,s.fill_date) < ?`, b.label, b.dept, b.qty, b.table, b.condition, receiver, requisitionJoin)
 		args = append(args, f.Start, end.AddDate(0, 0, 1).Format(time.DateOnly))
 		if f.StockKind != "" && len(b.codes) > 1 {
 			q += " AND s." + b.table + "_stock_kind = ?"

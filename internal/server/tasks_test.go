@@ -21,6 +21,19 @@ import (
 
 func TestTaskMigration(t *testing.T) {
 	dir := t.TempDir()
+	db, err := taskDB(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE scheduled_tasks (
+ id TEXT PRIMARY KEY, enabled INTEGER NOT NULL, interval_minutes INTEGER NOT NULL, username TEXT NOT NULL)`)
+	if err == nil {
+		_, err = db.Exec("INSERT INTO scheduled_tasks VALUES(?,1,35,'')", snapshotTask)
+	}
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, "config.json")
 	legacy := []byte(`{"server":{"material_refresh_minutes":45,"branch_import_username":" worker ","other":true},"custom":42}`)
 	for i := 0; i < 2; i++ {
@@ -31,12 +44,12 @@ func TestTaskMigration(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if tasks[snapshotTask] != (taskSettings{Enabled: true, Minutes: 45}) {
+		if tasks[snapshotTask] != (taskSettings{Enabled: true, Minutes: 35, NotifyLevel: notificationActive}) {
 			t.Fatal(tasks)
 		}
-		want := taskSettings{Enabled: true, Minutes: 45, Username: "worker"}
+		want := taskSettings{Enabled: true, Minutes: 45, Username: "worker", NotifyLevel: notificationActive}
 		if i == 1 {
-			want = taskSettings{Minutes: 60}
+			want = taskSettings{Minutes: 60, NotifyEnabled: true, NotifyLevel: notificationPassive}
 		}
 		if tasks[importTask] != want {
 			t.Fatal(tasks)
@@ -49,7 +62,7 @@ func TestTaskMigration(t *testing.T) {
 		if err != nil || json.Unmarshal(b, &doc) != nil || !doc.Server.Other || doc.Custom != 42 || hasLegacyTasks(b) {
 			t.Fatalf("migration lost data or retained old fields: %s", b)
 		}
-		if err := saveTask(dir, importTask, taskSettings{Minutes: 60}); err != nil {
+		if err := saveTask(dir, importTask, taskSettings{Minutes: 60, NotifyEnabled: true, NotifyLevel: notificationPassive}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -97,8 +110,23 @@ func TestScheduledTaskSettings(t *testing.T) {
 	request("PUT", "/branch-import", enable, 403)
 	officer.Store(true)
 	var rows []scheduledTask
-	if err := json.Unmarshal([]byte(request("GET", "", "", 200)), &rows); err != nil || len(rows) != 2 || !rows[0].Enabled || rows[1].Enabled || rows[0].Minutes != 30 || rows[1].Minutes != 30 {
+	if err := json.Unmarshal([]byte(request("GET", "", "", 200)), &rows); err != nil || len(rows) != 3 || !rows[0].Enabled || rows[1].Enabled || rows[0].Minutes != 30 || rows[1].Minutes != 30 || rows[0].NotifyEnabled || rows[0].NotifyLevel != notificationActive {
 		t.Fatal(rows, err)
+	}
+	alert := rows[2]
+	if alert.ID != adjustmentTask || !alert.Enabled || !alert.NotifyEnabled || alert.Minutes != 1 || alert.Next.IsZero() || alert.Next.After(time.Now()) {
+		t.Fatal(alert)
+	}
+	for _, body := range []string{
+		`{}`, `{"notify_level":"bad"}`, `{"notify_level":"active","notify_enabled":false}`,
+		`{"notify_level":"active","enabled":false}`, `{"notify_level":"active","interval_minutes":5}`,
+		`{"notify_level":"active","username":"other"}`,
+	} {
+		request("PUT", "/"+adjustmentTask, body, 400)
+	}
+	request("PUT", "/"+adjustmentTask, `{"notify_level":"critical"}`, 200)
+	if !s.tasks[adjustmentTask].Next.Equal(alert.Next) {
+		t.Fatal("changing alert priority rescheduled the task")
 	}
 	request("PUT", "/unknown", enable, 404)
 	request("PUT", "/material-snapshot", enable, 400)
@@ -110,9 +138,20 @@ func TestScheduledTaskSettings(t *testing.T) {
 	if s.tasks[snapshotTask].Next != next || time.Until(s.tasks[importTask].Next).Round(time.Minute) != 7*time.Minute {
 		t.Fatal("unexpected reschedule")
 	}
+	next = s.tasks[importTask].Next
+	request("PUT", "/branch-import", `{"enabled":true,"interval_minutes":7,"username":"worker","notify_level":"unknown"}`, 400)
+	request("PUT", "/branch-import", `{"enabled":true,"interval_minutes":7,"username":"worker","notify_enabled":true,"notify_level":"timeSensitive"}`, 200)
+	if s.tasks[importTask].Next != next {
+		t.Fatal("changing notifications rescheduled the task")
+	}
+	request("PUT", "/branch-import", `{"enabled":true,"interval_minutes":8,"username":"worker"}`, 200)
 	request("PUT", "/material-snapshot", `{"enabled":false,"interval_minutes":12}`, 200)
 	s = New(c, store).(*Server)
-	if !s.tasks[snapshotTask].Next.IsZero() || s.tasks[snapshotTask].Minutes != 12 || s.tasks[importTask].taskSettings != (taskSettings{Enabled: true, Minutes: 7, Username: "worker"}) {
+	if s.tasks[adjustmentTask].taskSettings != adjustmentSettings(notificationCritical) {
+		t.Fatal("alert priority not persisted")
+	}
+	want := taskSettings{Enabled: true, Minutes: 8, Username: "worker", NotifyEnabled: true, NotifyLevel: notificationTimeSensitive}
+	if !s.tasks[snapshotTask].Next.IsZero() || s.tasks[snapshotTask].Minutes != 12 || s.tasks[importTask].taskSettings != want {
 		t.Fatal("settings not persisted")
 	}
 }

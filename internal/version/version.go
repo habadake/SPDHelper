@@ -1,6 +1,6 @@
 package version
 
 // Current is the application version set by the project owner.
-const Current = "1.6.0"
+const Current = "1.6.1"
 
-const ReleaseDate = "2026-12-28"
+const ReleaseDate = "2026-12-29"

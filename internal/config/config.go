@@ -18,6 +18,8 @@ type SupplierAccount struct {
 
 type Config struct {
 	GitHubRepositoryURL string          `json:"github_repository_url"`
+	BarkURL             string          `json:"bark_url"`
+	BarkIconURL         string          `json:"bark_icon_url"`
 	SupplierAccount     SupplierAccount `json:"supplier_account"`
 	SOAP                struct {
 		SPDWSDLURL string `json:"spd_wsdl_url"`
@@ -75,6 +77,23 @@ func Parse(path string, b []byte) (Config, error) {
 	c.GitHubRepositoryURL = strings.TrimSpace(c.GitHubRepositoryURL)
 	if _, e := update.RepositoryURL(c.GitHubRepositoryURL); e != nil {
 		return c, e
+	}
+	c.BarkURL = strings.TrimSpace(c.BarkURL)
+	c.BarkIconURL = strings.TrimSpace(c.BarkIconURL)
+	if c.BarkURL != "" {
+		endpoint, err := parseHTTPURL(c.BarkURL)
+		if err != nil || strings.Trim(endpoint.Path, "/") == "" || endpoint.ForceQuery || endpoint.RawQuery != "" {
+			return c, fmt.Errorf("bark_url 必须填写包含设备密钥的 HTTP 或 HTTPS 推送地址")
+		}
+		if c.BarkIconURL == "" {
+			return c, fmt.Errorf("启用 Bark 通知时须填写 bark_icon_url")
+		}
+		c.BarkURL = strings.TrimRight(c.BarkURL, "/")
+	}
+	if c.BarkIconURL != "" {
+		if _, err := parseHTTPURL(c.BarkIconURL); err != nil {
+			return c, fmt.Errorf("bark_icon_url 必须是 HTTP 或 HTTPS 的绝对图片地址")
+		}
 	}
 	c.SupplierAccount.Username = strings.TrimSpace(c.SupplierAccount.Username)
 	if (c.SupplierAccount.Username == "") != (c.SupplierAccount.Password == "") {
@@ -138,4 +157,13 @@ func Parse(path string, b []byte) (Config, error) {
 		c.Server.DataDir = filepath.Join(filepath.Dir(path), c.Server.DataDir)
 	}
 	return c, nil
+}
+
+func parseHTTPURL(address string) (*url.URL, error) {
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") ||
+		u.User != nil || strings.Contains(address, "#") {
+		return nil, fmt.Errorf("无效的 HTTP 地址")
+	}
+	return u, nil
 }

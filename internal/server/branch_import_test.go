@@ -20,6 +20,7 @@ import (
 
 func TestScheduledBranchImport(t *testing.T) {
 	var imports atomic.Int32
+	var notifications atomic.Int32
 	submitted := make(chan struct{}, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -42,6 +43,26 @@ func TestScheduledBranchImport(t *testing.T) {
 				submitted <- struct{}{}
 			}
 			fmt.Fprint(w, `{"code":0,"data":10}`)
+		case "/bark/device-key":
+			var message map[string]string
+			if err := json.NewDecoder(r.Body).Decode(&message); err != nil {
+				t.Errorf("decode notification: %v", err)
+			}
+			notifications.Add(1)
+			switch message["title"] {
+			case "耗材全量更新":
+				if message["body"] != "执行失败" || message["level"] != "timeSensitive" {
+					t.Errorf("unexpected refresh notification: %v", message)
+				}
+				fmt.Fprint(w, `{"code":200}`)
+			case "院区产品一键导入":
+				if message["body"] != "已提交" || message["level"] != "passive" {
+					t.Errorf("unexpected import notification: %v", message)
+				}
+				w.WriteHeader(http.StatusTooManyRequests)
+			default:
+				t.Errorf("unexpected notification: %v", message)
+			}
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 			w.WriteHeader(404)
@@ -49,6 +70,7 @@ func TestScheduledBranchImport(t *testing.T) {
 	}))
 	defer upstream.Close()
 	var c config.Config
+	c.BarkURL = upstream.URL + "/bark/device-key"
 
 	c.Server.SessionHours = 1
 	c.SPD.BaseURL = upstream.URL
@@ -82,8 +104,14 @@ func TestScheduledBranchImport(t *testing.T) {
 	if imports.Load() != 0 {
 		t.Fatal("startup triggered import")
 	}
-	refresh := &scheduledTask{ID: snapshotTask, taskSettings: taskSettings{Enabled: true, Minutes: 30}}
-	imp := &scheduledTask{ID: importTask, taskSettings: taskSettings{Enabled: true, Minutes: 30, Username: "worker"}}
+	refresh := &scheduledTask{
+		ID: snapshotTask, Title: "耗材全量更新",
+		taskSettings: taskSettings{Enabled: true, Minutes: 30, NotifyEnabled: true, NotifyLevel: notificationTimeSensitive},
+	}
+	imp := &scheduledTask{
+		ID: importTask, Title: "院区产品一键导入",
+		taskSettings: taskSettings{Enabled: true, Minutes: 30, Username: "worker", NotifyEnabled: true, NotifyLevel: notificationPassive},
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() { defer wg.Done(); s.runDueTask(ctx, refresh) }()
@@ -92,12 +120,16 @@ func TestScheduledBranchImport(t *testing.T) {
 	if imports.Load() != 1 || loads != 2 {
 		t.Fatal("expected one import and a scheduled refresh")
 	}
+	if notifications.Load() != 2 || imp.Result != "已提交" || imp.Next.IsZero() || refresh.Result != "执行失败" {
+		t.Fatal("Bark delivery should report task results without changing them")
+	}
 	imp.Enabled = false
 	imp.Next = time.Time{}
+	refresh.NotifyEnabled = false
 	refresh.Next = time.Time{}
 	s.runDueTask(ctx, imp)
 	s.runDueTask(ctx, refresh)
-	if imports.Load() != 1 || loads != 3 {
+	if imports.Load() != 1 || loads != 3 || notifications.Load() != 2 {
 		t.Fatal("disabling import should only refresh snapshot")
 	}
 }
