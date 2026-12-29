@@ -28,17 +28,17 @@ type staffTarget struct {
 	OrgID  string `json:"orgId"`
 }
 
-func (s *Server) canManageStaff(ctx context.Context, login *spd.Session, userID string) (bool, error) {
+func (s *Server) hasOriginalMenu(ctx context.Context, login *spd.Session, userID, directory string) (bool, error) {
 	path := "/platformService/permission/menuPageviewItemsConfig/getUserMenusByProjectCode/" + url.PathEscape(s.SPD.Config.SPD.AppCode) + "/" + url.PathEscape(userID)
 	result, err := s.SPD.DoJSON(ctx, login, http.MethodGet, path, nil)
 	var menus []struct {
 		Directory string `json:"directory"`
 	}
 	if err != nil || strings.Trim(string(result["code"]), `"`) != "0" || json.Unmarshal(result["data"], &menus) != nil {
-		return false, errors.New("无法核对原站科室人员管理权限")
+		return false, errors.New("无法核对原站菜单权限")
 	}
 	for _, menu := range menus {
-		if strings.TrimSuffix(menu.Directory, ".vue") == "views/deptManage/staffMgr" {
+		if strings.TrimSuffix(menu.Directory, ".vue") == directory {
 			return true, nil
 		}
 	}
@@ -116,7 +116,7 @@ func (s *Server) departmentStaff(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := r.Context()
-	allowed, err := s.canManageStaff(ctx, login, profile.Data.UserID)
+	allowed, err := s.hasOriginalMenu(ctx, login, profile.Data.UserID, "views/deptManage/staffMgr")
 	if err != nil {
 		fail(502, err.Error())
 		return

@@ -75,6 +75,9 @@ test('Excel matching reads xls and xlsx, deduplicates IDs and preserves long tex
 class Element{
  classList={
   add:(...names)=>{this.className=[this.className,...names].filter(Boolean).join(' ');},
+     remove: name => {
+         this.className = this.className.split(' ').filter(value => value !== name).join(' ');
+     },
   toggle:(name,enabled)=>{const classes=new Set(this.className.split(' '));if(enabled)classes.add(name);else classes.delete(name);this.className=[...classes].join(' ');}
  };
 
@@ -1062,8 +1065,11 @@ test('科室人员新增与编辑共用表单，编辑锁定账号并提交原�
     await settle();
     assert.equal(field('userCode').readOnly, false);
     field('userCode').value = 'new001';
-    field('orgId').value = 'd1';
-    await field('orgId').onchange();
+    const department = currentForm().querySelectorAll('input').find(input => input.id === 'staff-edit-orgId');
+    department.value = '一科';
+    department.oninput();
+    currentForm().querySelectorAll('button').find(button => button.attributes.get('role') === 'option').onclick();
+    await settle();
     field('userAddress').value = 'a1';
     await submit();
     assert.equal(writes[0].userId, undefined);
@@ -1083,6 +1089,110 @@ test('科室人员新增与编辑共用表单，编辑锁定账号并提交原�
     assert.equal(writes[1].userCode, 'staff1');
     assert.equal(writes[1].ename, '甲改');
     assert.equal(writes[1].userAddress, undefined);
+});
+
+test('三级库库存查询将旧布局的库存数量移到名称左侧，并保留后续调整', async () => {
+    const h = pageHarness();
+    await settle();
+    let saved = {
+        order: ['department', 'goods_id', 'his', 'name', 'spec', 'qty'],
+        hidden: ['maker'],
+        widths: {qty: 160}
+    };
+    h.context.api = async (url, options) => {
+        if (url === '/api/level-stock') return {rows: []};
+        assert.equal(url, '/api/table-layout/level-stock');
+        if (options?.method === 'PUT') saved = JSON.parse(options.body);
+        return saved;
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/level-stock.js'), 'utf8'), h.context);
+    const open = async () => {
+        const page = new Element('section');
+        page.root = true;
+        h.context.renderLevelStock(page);
+        await settle();
+        return page.querySelectorAll('th').filter(th => th.className === 'data-column');
+    };
+    const names = headers => headers.map(th => th.children[0].textContent);
+    const headers = await open();
+    assert.deepEqual(names(headers).slice(3, 6), ['库存数量', '名称', '规格']);
+    assert.ok(!names(headers).includes('厂家'));
+    const event = {
+        preventDefault() {
+        }, dataTransfer: {
+            setData() {
+            }
+        }
+    };
+    headers[3].ondragstart(event);
+    headers[5].ondrop(event);
+    await settle();
+    assert.equal(saved.widths.qty, 160);
+    assert.deepEqual(names(await open()).slice(3, 6), ['名称', '规格', '库存数量']);
+});
+
+test('三级库平账按科室查询，翻页保留调整和选中记录', async () => {
+    const h = pageHarness();
+    await settle();
+    const page = new Element('section'), requests = [];
+    page.root = true;
+    const stock = Array.from({length: 25}, (_, i) => ({
+        id: 'L' + (i + 1), deptName: '二科', goodsId: 'goods-123', qty: '5.00', version: '0'
+    }));
+    h.context.api = async (url, options) => {
+        if (url === '/api/table-layout/level-adjust') return null;
+        if (url === '/api/departments') return {
+            rows: [
+                {id: 'd1', name: '一科'}, {id: 'd2', name: '二科', erp: 'ERP-02'}
+            ]
+        };
+        assert.equal(url, '/api/level-adjust/query');
+        const query = JSON.parse(options.body);
+        requests.push(query);
+        return {rows: query.dept === 'd2' ? stock : [], orgId: 'd1', orgName: '一科', cross: true};
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/level-adjust.js'), 'utf8'), h.context);
+    h.context.renderLevelAdjust(page);
+    await settle();
+    const input = id => page.querySelectorAll('input').find(control => control.id === id);
+    const button = label => page.querySelectorAll('button').find(control => control.textContent === label);
+    const dept = input('level-adjust-dept');
+    assert.equal(dept.value, '一科');
+    dept.value = '不存在';
+    dept.oninput();
+    dept.onblur();
+    assert.equal(dept.value, '一科');
+    dept.value = 'erp-02';
+    dept.oninput();
+    for (const key of ['ArrowDown', 'Enter']) dept.onkeydown({
+        key, preventDefault() {
+        }, stopPropagation() {
+        }
+    });
+    assert.equal(dept.value, '二科');
+    input('level-adjust-keyword').value = '123';
+    page.querySelectorAll('form')[0].onsubmit({
+        preventDefault() {
+        }
+    });
+    await settle();
+    assert.deepEqual(requests, [{dept: '', keyword: '', zero: ''}, {dept: 'd2', keyword: '123', zero: ''}]);
+    assert.equal(button('导出'), undefined);
+    assert.equal(page.querySelectorAll('input').some(control => control.type === 'date'), false);
+    const selectPage = page.querySelectorAll('input').find(control => control.className === 'selection-checkbox');
+    selectPage.checked = true;
+    selectPage.onchange();
+    const actual = () => page.querySelectorAll('input').find(control => control.attributes.get('aria-label') === '实际库存数 L1');
+    actual().value = '1';
+    actual().oninput();
+    button('下一页').onclick();
+    assert.equal(selectPage.checked, false);
+    assert.equal(button('生成平库单').disabled, false);
+    assert.equal(actual(), undefined);
+    button('上一页').onclick();
+    assert.equal(actual().value, '1');
+    assert.equal(selectPage.checked, true);
+    assert.equal(requests.length, 2);
 });
 
 test('定时任务自动保存，连续编辑按顺序提交，各项任务独立处理', async () => {

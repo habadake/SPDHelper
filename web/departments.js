@@ -238,15 +238,24 @@ function editDepartmentStaff(content, url, row, defaultOrg, reload) {
     header.append(title);
     const fields = el('div', 'department-fields');
     const inputs = {};
+    const orgId = createDepartmentPicker({single: true, id: 'staff-edit-orgId', onChange: loadAddresses});
     for (const [key, label, type] of [
         ['userCode', '账号'], ['ename', '姓名'], ['job', '职务'],
-        ['branchId', '院区', 'select'], ['orgId', '所属科室', 'select'],
+        ['branchId', '院区', 'select'], ['orgId', '所属科室'],
         ['tel', '手机号', 'tel'], ['email', '电子邮件'], ['erpCode', '内部编码'],
         ['scmCode', 'SCM 编码'], ['qq', 'QQ'], ['ordinal', '显示排序', 'number'],
         ['status', '状态', 'select'], ['userAddress', '收货地址', 'select'], ['others', '备注', 'textarea']
     ]) {
         const group = el('div', 'filter-field');
         const caption = el('label', '', label);
+        if (key === 'orgId') {
+            caption.htmlFor = orgId.input.id;
+            orgId.input.setAttribute('aria-required', 'true');
+            inputs[key] = orgId;
+            group.append(caption, orgId.picker);
+            fields.append(group);
+            continue;
+        }
         const input = el(type === 'select' || type === 'textarea' ? type : 'input');
         if (input.tagName.toLowerCase() === 'input') input.type = type || 'text';
         caption.htmlFor = input.id = 'staff-edit-' + key;
@@ -255,9 +264,9 @@ function editDepartmentStaff(content, url, row, defaultOrg, reload) {
         group.append(caption, input);
         fields.append(group);
     }
-    const {userCode, ename, branchId, orgId, status, ordinal, userAddress} = inputs;
+    const {userCode, ename, branchId, status, ordinal, userAddress} = inputs;
     userCode.readOnly = !!row;
-    userCode.required = branchId.required = orgId.required = true;
+    userCode.required = branchId.required = true;
     userCode.autocomplete = 'off';
     ename.autofocus = !!row;
     userCode.autofocus = !row;
@@ -300,7 +309,7 @@ function editDepartmentStaff(content, url, row, defaultOrg, reload) {
         if (row && value === row.orgId && branchId.value === current.branchId && !options.some(item => item.id === value)) {
             options.push({id: value, name: row.orgName});
         }
-        setOptions(orgId, options, value, '请选择科室');
+        orgId.setOptions(options, value);
         return loadAddresses();
     }
 
@@ -343,10 +352,14 @@ function editDepartmentStaff(content, url, row, defaultOrg, reload) {
     }
 
     branchId.onchange = () => selectDepartment();
-    orgId.onchange = loadAddresses;
     form.onsubmit = async event => {
         event.preventDefault();
         if (form.inert || save.disabled) return;
+        if (!orgId.value) {
+            error.textContent = '请选择科室';
+            orgId.input.focus();
+            return;
+        }
         const payload = Object.fromEntries(Object.entries(inputs).map(([key, input]) => [key, input.value]));
         payload.userCode = row ? row.userCode : userCode.value.trim();
         payload.ordinal = ordinal.value === '' ? null : Number(ordinal.value);
@@ -402,7 +415,7 @@ function editDepartmentStaff(content, url, row, defaultOrg, reload) {
             const options = [...branches];
             if (current.branchId && !options.some(item => item.id === current.branchId)) options.push({id: current.branchId});
             setOptions(branchId, options, branch, '请选择院区');
-            branchId.disabled = orgId.disabled = !data.canTransfer;
+            branchId.disabled = orgId.input.disabled = !data.canTransfer;
             error.textContent = '';
             fields.inert = false;
             await selectDepartment(current.orgId || defaultOrg);

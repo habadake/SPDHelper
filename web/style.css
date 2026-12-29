@@ -929,6 +929,24 @@ select:focus {
   padding-right: 32px
 }
 
+.department-combo::after {
+    content: '';
+    position: absolute;
+    right: 13px;
+    top: 14px;
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 0 1px 1px 0;
+    transform: rotate(45deg);
+    color: #60748b;
+    pointer-events: none;
+}
+
+.department-combo > input {
+    width: 100%;
+}
+
 .supplier-clear {
   position: absolute;
   right: 3px;
@@ -2219,6 +2237,11 @@ select:focus {
 .logistics-panel .panel-heading button { padding:8px 18px; font-size:13px; }
 .logistics-panel .error { margin:0; padding:0 20px 12px; }
 
+.tab-page > .logistics-panel:has(.department-combo) {
+    overflow: visible;
+    flex-shrink: 0;
+}
+
 .stock-classification-page {
     display: flex;
     flex-direction: column;
@@ -2682,6 +2705,10 @@ select:focus {
   resize: vertical;
 }
 
+.staff-editor .department-combo .supplier-popup {
+    width: 100%;
+}
+
 .staff-editor :is(.error-message, .staff-editor-status) {
   grid-column: 1 / -1;
 }
@@ -2825,4 +2852,26 @@ select:focus {
 
 .schedules button {
     padding: 9px 16px;
+}
+
+.material-table .level-adjust-input {
+    width: 100%;
+    min-width: 0;
+    padding: 5px 7px;
+    font-size: inherit;
+}
+
+.material-table td:has(.level-adjust-input) {
+    padding: 4px 7px;
+}
+
+.level-deduction-form {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.level-deduction-form input {
+    width: 150px;
 }

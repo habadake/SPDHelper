@@ -148,7 +148,8 @@ function createReportDepartmentField(id,onChange,title='科室',loadOptions=()=>
   return {...departments,group,load};
 }
 
-function createDepartmentPicker({dropdown=false, onChange}={}) {
+function createDepartmentPicker({dropdown = false, single = false, id, allowAll = false, onChange} = {}) {
+    if (single) return createSingleDepartmentPicker({id, allowAll, onChange});
   const chosen=new Set();
   let options=null, matches=[], disabled=false;
   const picker=el('div','dept-picker'),toggle=el('button','dept-picker-toggle','请选择科室（可多选）');
@@ -248,4 +249,120 @@ function createDepartmentPicker({dropdown=false, onChange}={}) {
     },
     reset(){search.value='';chosen.clear();renderList();expand(!dropdown);onChange?.();}
   };
+}
+
+function createSingleDepartmentPicker({id, allowAll, onChange}) {
+    const picker = el('div', 'supplier-combo department-combo');
+    const input = el('input');
+    input.id = id;
+    input.type = 'text';
+    input.autocomplete = 'off';
+    input.placeholder = allowAll ? '全部科室 · 输入名称或编码' : '输入科室名称或编码';
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'false');
+    const popup = el('div', 'supplier-popup');
+    popup.hidden = true;
+    const list = el('div', 'supplier-options');
+    list.id = id + '-options';
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', '科室');
+    input.setAttribute('aria-controls', list.id);
+    popup.append(list);
+    picker.append(input, popup);
+
+    let options = [], matches = [], value = '', active = -1;
+
+    function close() {
+        popup.hidden = true;
+        input.setAttribute('aria-expanded', 'false');
+        input.removeAttribute('aria-activedescendant');
+        input.value = options.find(item => item.id === value)?.name || value;
+    }
+
+    function select(id) {
+        const changed = id !== value;
+        value = id;
+        close();
+        if (changed) onChange?.();
+    }
+
+    function highlight(index) {
+        list.children[active]?.classList.remove('highlighted');
+        active = index;
+        const option = list.children[active];
+        if (option) {
+            option.classList.add('highlighted');
+            input.setAttribute('aria-activedescendant', option.id);
+            option.scrollIntoView({block: 'nearest'});
+        } else input.removeAttribute('aria-activedescendant');
+    }
+
+    function open(query = '') {
+        const word = query.trim().toLocaleLowerCase();
+        matches = options.filter(item => [item.name, item.code, item.id].join(' ').toLocaleLowerCase().includes(word));
+        if (allowAll && !word) matches.unshift({id: '', name: '全部科室'});
+        list.replaceChildren();
+        matches.forEach((item, index) => {
+            const option = el('button', 'supplier-option');
+            option.type = 'button';
+            option.tabIndex = -1;
+            option.id = list.id + '-' + index;
+            option.setAttribute('role', 'option');
+            option.setAttribute('aria-selected', String(item.id === value));
+            option.append(el('span', '', item.name || item.id));
+            if (item.id) option.append(el('small', '', [item.code, item.id].filter(Boolean).join(' · ')));
+            option.onmousedown = event => event.preventDefault();
+            option.onclick = () => select(item.id);
+            list.append(option);
+        });
+        if (!matches.length) list.append(el('div', 'supplier-empty', '没有匹配的科室'));
+        highlight(-1);
+        popup.hidden = false;
+        input.setAttribute('aria-expanded', 'true');
+    }
+
+    input.onfocus = () => {
+        open();
+        input.select();
+    };
+    input.onclick = () => {
+        if (popup.hidden) {
+            open();
+            input.select();
+        }
+    };
+    input.onblur = close;
+    input.oninput = () => open(input.value);
+    input.onkeydown = event => {
+        if (event.isComposing || !['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(event.key)) return;
+        if (event.key === 'Escape' && popup.hidden) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === 'Escape') close();
+        else if (event.key === 'Enter') {
+            if (popup.hidden) open();
+            else if (matches.length) select(matches[active < 0 ? 0 : active].id);
+        } else {
+            if (popup.hidden) open();
+            if (!matches.length) return;
+            const index = event.key === 'ArrowDown' ? active + 1 : (active < 0 ? matches.length - 1 : active - 1);
+            highlight(Math.max(0, Math.min(index, matches.length - 1)));
+        }
+    };
+
+    return {
+        picker, input,
+        get value() {
+            return value;
+        },
+        setValue(id) {
+            value = options.some(item => item.id === id) ? id : '';
+            close();
+        },
+        setOptions(items, id = value) {
+            options = items;
+            this.setValue(id);
+        }
+    };
 }

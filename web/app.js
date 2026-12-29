@@ -7,6 +7,12 @@ const modules = [
               name: '医疗耗材',
               items: [['goods', '耗材维护', '按耗材资料与业务状态组合筛选，支持导出全部查询结果。'], ['change-bills', '产品变更单管理', '查询和处理产品变更单'], ['change-details', '产品变更明细', '按产品和生效时间查询、导出变更明细']]
           },
+          {
+              name: '三级库管理', items: [
+                  ['level-stock', '三级库库存查询', '按科室和物资 ID 汇总三级库库存数量'],
+                  ['level-adjust', '三级库平账', '核对三级库实际库存并生成平库单']
+              ]
+          },
     { name: '后勤物资', items: [['logistics-catalog', '后勤物资目录', '查询与维护后勤物资资料'], ['logistics-suppliers', '后勤供应商管理', '查询与维护后勤供应商资料']] }
   ] },
   { name: '采购管理', groups: [{ name: '采购业务', items: [['purchase-orders', '采购单管理', '查询采购单及明细'], ['stop', '批量停采', '批量提交停采变更'], ['transit', '关闭在途采购单', '采购单、科室申购单查询与关闭', '/spdHERPService/order/purchase/getPurchase/{bill_id} · /spdHERPService/order/purchase/closePurchaseList · /spdHERPService/applyMgr/deptBuySub/listVo/']] }] },
@@ -406,6 +412,8 @@ function renderPage(content, selected) {
   else if (selected[0] === 'summary') renderConsumptionSummary(content);
   else if (selected[0] === 'consumption-detail') renderConsumptionReport(content,true);
   else if (selected[0] === 'stock-in' || selected[0] === 'stock-out') renderStockReport(content,selected[0] === 'stock-in' ? 'in' : 'out');
+  else if (selected[0] === 'level-stock') renderLevelStock(content);
+  else if (selected[0] === 'level-adjust') renderLevelAdjust(content);
   else if (selected[0] === 'logistics-catalog') renderLogisticsCatalog(content);
   else if (selected[0] === 'dept') renderDepartments(content);
   else if (selected[0] === 'scheduled-tasks') renderScheduledTasks(content);

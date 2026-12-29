@@ -111,7 +111,9 @@ class TablePagination {
 class LayoutTable {
     constructor(id, fields, actions = [], {
         showSelectAll = true,
+        selectPageOnly = false,
         showFieldSettings = true,
+        showExport = true,
         selectionButton = null,
         primaryButton = null,
         filename = "表格数据.xlsx",
@@ -122,10 +124,12 @@ class LayoutTable {
         loadPage = null,
         pinnedColumns = 0,
       lockedColumns = pinnedColumns,
+        orderMigration = null,
         sortable = true,
         exportAll = null
     } = {}) {
     this.id = id;
+        this.orderMigration = orderMigration;
     this.setFields(fields);
     this.actions = actions;
     this.pinnedColumns = pinnedColumns;
@@ -133,6 +137,7 @@ class LayoutTable {
     this.rows = [];
     this.root = el('div', 'panel layout-table');
     this.showSelectAll = showSelectAll;
+        this.selectPageOnly = selectPageOnly;
     this.filename = filename;
     this.exportRowNumbers = exportRowNumbers;
     this.selected = new Set();
@@ -140,11 +145,16 @@ class LayoutTable {
     this.selectAll = el('input', 'selection-checkbox');
     this.selectAll.type = 'checkbox';
     this.selectAll.onchange = () => {
-      this.selected = new Set(this.selectAll.checked ? this.rows : []);
+        if (this.selectPageOnly) {
+            for (const row of this.selectableRows()) {
+                if (this.selectAll.checked) this.selected.add(row);
+                else this.selected.delete(row);
+            }
+        } else this.selected = new Set(this.selectAll.checked ? this.rows : []);
       this.render();
     };
     const selection = el('label', 'selection-toggle');
-    selection.append(this.selectAll, el('span', '', '全选'));
+        selection.append(this.selectAll, el('span', '', selectPageOnly ? '全选本页' : '全选'));
     this.selectionSummary = el('span', 'selection-summary');
     this.clearSelection = el('button', 'secondary', '清空选择');
     this.clearSelection.type = 'button';
@@ -158,18 +168,19 @@ class LayoutTable {
         this.selectionButton = selectionButton;
         if (selectionButton) this.controls.append(selectionButton);
     if (showFieldSettings) this.controls.append(settings);
-    if (summaryExport) {
+        if (showExport && summaryExport) {
       this.summaryButton = el('button', 'export-button', '导出汇总');
       this.summaryButton.type = 'button';
       this.summaryButton.onclick = () => this.runExport(this.summaryButton, summaryExport);
       this.controls.append(this.summaryButton);
     }
-    if (!primaryButton) {
+        if (showExport && !primaryButton) {
       this.exportButton = el('button', 'export-button', '导出');
       this.exportButton.type = 'button';
       this.exportButton.onclick = () => this.runExport(this.exportButton);
     }
-    this.controls.append(primaryButton || this.exportButton, this.error);
+        if (primaryButton || this.exportButton) this.controls.append(primaryButton || this.exportButton);
+        this.controls.append(this.error);
     this.wrap = el('div', 'material-table-area layout-scroll');
     this.wrap.tabIndex = 0;
     this.loadPage = loadPage;
@@ -195,6 +206,9 @@ class LayoutTable {
       if (!saved) return;
       const keys = this.columnKeys();
       this.order = [...new Set([...keys.slice(0, this.lockedCount), ...(Array.isArray(saved.order) ? saved.order.filter(k => keys.includes(k)) : []), ...keys])].filter(k=>keys.includes(k));
+        if (this.orderMigration && (saved.orderVersion ?? 0) < this.orderMigration.version) {
+            this.order = this.orderMigration.apply(this.order);
+        }
       this.hidden = this.fields.filter(f => !f.required && saved.hidden?.includes(f.key)).map(f => f.key);
       this.widths = Object.fromEntries(this.fields.filter(f => Number.isFinite(saved.widths?.[f.key])).map(f => [f.key, Math.max(80, Math.min(800, saved.widths[f.key]))]));
       this.sort = this.sortable && keys.includes(saved.sort) ? saved.sort : null;
@@ -204,19 +218,27 @@ class LayoutTable {
   }
   save() {
     if (!this.id) return;
-    const body = JSON.stringify({order:this.order, hidden:this.hidden, widths:this.widths, sort:this.sort, direction:this.direction});
+      const body = JSON.stringify({
+          order: this.order, hidden: this.hidden, widths: this.widths, sort: this.sort, direction: this.direction,
+          orderVersion: this.orderMigration?.version
+      });
     this.pending = (this.pending || Promise.resolve()).catch(()=>{}).then(()=>api('/api/table-layout/'+this.id,{method:'PUT',body})).catch(e=>{this.error.textContent = e.message;});
   }
   visible() { return this.order.filter(k=>!this.hidden.includes(k)).map(k=>this.fields.find(f=>f.key===k)); }
   sorted() {
+      if (!this.sort) return this.rows;
     const rows = [...this.rows];
-    if (this.sort) rows.sort((a,b)=>{
+      rows.sort((a, b) => {
       const x=a[this.sort], y=b[this.sort];
       const order=typeof x==='number' && typeof y==='number' ? x-y : String(x??'').localeCompare(String(y??''),'zh-CN',{numeric:true});
       return order*(this.direction||1);
     });
     return rows;
   }
+
+    selectableRows() {
+        return this.selectPageOnly ? this.pagination.rows(this.sorted()) : this.rows;
+    }
   setRows(rows, total = null, page = 1) {
     this.rows = Array.isArray(rows) ? rows : [];
     this.selected.clear();
@@ -244,9 +266,11 @@ class LayoutTable {
     }
   }
   updateToolbar() {
-    this.selectAll.checked = this.rows.length > 0 && this.selected.size === this.rows.length;
-    this.selectAll.indeterminate = this.selected.size > 0 && this.selected.size < this.rows.length;
-    this.selectAll.disabled = !this.rows.length;
+      const selectable = this.selectableRows();
+      const count = this.selectPageOnly ? selectable.filter(row => this.selected.has(row)).length : this.selected.size;
+      this.selectAll.checked = selectable.length > 0 && count === selectable.length;
+      this.selectAll.indeterminate = count > 0 && count < selectable.length;
+      this.selectAll.disabled = !selectable.length;
     this.selectionSummary.textContent = '已选 ' + this.selected.size + ' 条';
     this.clearSelection.disabled = !this.selected.size;
       if (this.selectionButton) this.selectionButton.disabled = !this.selected.size;
@@ -350,7 +374,8 @@ class LayoutTable {
       for (const field of fields) {
         const value = String(row[field.key] ?? '');
         const td = el('td', '', value);
-        td.title = value;
+          if (field.display.editor) td.replaceChildren(field.display.editor(row));
+          else td.title = value;
         pin(td, field);
         cells.set(field.key, td);
         tr.append(td);

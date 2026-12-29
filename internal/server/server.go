@@ -33,7 +33,7 @@ var publicPaths = [...]string{
 	"/config-form.js",
 	"/change-bills.js",
 	"/purchase-orders.js",
-	"/pickers.js", "/logistics.js", "/logistics-catalog.js", "/logistics-suppliers.js",
+	"/pickers.js", "/logistics.js", "/level-stock.js", "/level-adjust.js", "/logistics-catalog.js", "/logistics-suppliers.js",
 	"/epc.js", "/consume.js", "/consumption-summary.js", "/stock-classification.js",
 	"/soap.js", "/scheduled-tasks.js",
 	"/xlsx.full.min.js",
@@ -72,6 +72,7 @@ type Server struct {
 	changeMu            sync.Mutex
 	epcMu               sync.Mutex
 	consumeMu           sync.Mutex
+	levelAdjustMu       sync.Mutex
 	logisticsSupplierMu sync.Mutex
 	purchaseOrderCloses sync.Map
 }
@@ -169,6 +170,11 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("POST /api/epc/pair", s.epcPair)
 	mux.HandleFunc("GET /api/epc/scan", s.epcScan)
 	mux.HandleFunc("POST /api/epc/scan", s.epcScan)
+	mux.HandleFunc("GET /api/level-stock", s.levelStock)
+	mux.HandleFunc("POST /api/level-adjust/query", s.levelAdjust)
+	mux.HandleFunc("POST /api/level-adjust/save", s.levelAdjust)
+	mux.HandleFunc("POST /api/level-adjust/preview", s.levelAdjust)
+	mux.HandleFunc("POST /api/level-adjust/deduct", s.levelAdjust)
 	mux.HandleFunc("POST /api/change-details", s.changeDetails)
 	mux.HandleFunc("POST /api/change-details/export", s.changeDetails)
 	mux.HandleFunc("POST /api/change-bills", s.changeBills)
