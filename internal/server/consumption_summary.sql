@@ -3,7 +3,12 @@
 SELECT dept, goods_id, MAX(goods_name), MAX(spec), unit,
        ROUND(price, 2), ROUND(SUM(qty), 2), ROUND(SUM(amount), 2),
        mode_name, IF(charging = 1, '是', '否'), second_kind, third_kind,
-       supplier, certificate, MAX(icd_code), MAX(manufacturer),
+       supplier,
+       certificate,
+       MAX(icd_code),
+       MAX(platform_code),
+       MAX(his_code),
+       MAX(manufacturer),
        kind18, kind18_content, volume, finance_classify
 FROM (
     SELECT org.ename AS dept, SUBSTRING_INDEX(t.hos_goods_id, '-', -1) AS goods_id,
@@ -17,7 +22,10 @@ FROM (
            g.charging,
            IFNULL(k2.kind_name, k3.parent_name) AS second_kind, k3.kind_name AS third_kind,
            t.prov_name AS supplier, t.certificate_code AS certificate,
-           g.icd_code, g.hos_mfrs_name AS manufacturer,
+           g.icd_code,
+           g.hit_code      AS platform_code,
+           g.erp_code      AS his_code,
+           g.hos_mfrs_name AS manufacturer,
            IF(ext.kind18 = 1, '是', '否') AS kind18, dict.ename AS kind18_content,
            IF(t.normal_contract_id IS NULL, '否', '是') AS volume, ext.finance_classify
     FROM hos_out_un_balance t

@@ -17,7 +17,8 @@ var detailLabels = map[string]string{
 	"third_kind": "产品三级分类", "unit": "单位", "price": "单价", "qty": "数量", "amount": "总金额",
 	"manufacturer": "生产厂家", "second_kind": "产品二级分类", "bill": "单据号", "stock_dept": "库存科室",
 	"mode": "采购模式", "charging": "是否收费", "supplier": "供应商", "expiry": "有效期", "batch": "批号",
-	"certificate": "注册证号", "icd_code": "医保编码(27位)", "delivery": "配送单号", "volume": "是否带量",
+	"certificate": "注册证号", "icd_code": "医保编码(27位)", "platform_code": "省平台编码", "his_code": "HIS编码",
+	"delivery": "配送单号", "volume": "是否带量",
 	"record_no": "病案号", "patient_name": "病人姓名",
 }
 

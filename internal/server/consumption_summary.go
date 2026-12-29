@@ -119,6 +119,8 @@ type summaryRow struct {
 	Supplier        *string  `json:"supplier"`
 	Certificate     *string  `json:"certificate"`
 	ICDCode         *string  `json:"icd_code"`
+	PlatformCode    *string  `json:"platform_code"`
+	HISCode         *string  `json:"his_code"`
 	Manufacturer    *string  `json:"manufacturer"`
 	Kind18          string   `json:"kind18"`
 	Kind18Content   *string  `json:"kind18_content"`
@@ -137,7 +139,7 @@ func readConsumptionSummary(ctx context.Context, db *sql.DB, query string, args 
 		var r summaryRow
 		if err := rows.Scan(&r.Dept, &r.GoodsID, &r.Name, &r.Spec, &r.Unit, &r.Price, &r.Qty, &r.Amount,
 			&r.Mode, &r.Charging, &r.SecondKind, &r.ThirdKind, &r.Supplier, &r.Certificate, &r.ICDCode,
-			&r.Manufacturer, &r.Kind18, &r.Kind18Content, &r.Volume, &r.FinanceClassify); err != nil {
+			&r.PlatformCode, &r.HISCode, &r.Manufacturer, &r.Kind18, &r.Kind18Content, &r.Volume, &r.FinanceClassify); err != nil {
 			return nil, err
 		}
 		result = append(result, r)

@@ -4,8 +4,11 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 )
+
+const productImportBatchSize = 50
 
 type DepartmentResult struct {
 	ID             string `json:"id"`
@@ -150,13 +153,14 @@ func (e *Engine) Department(ctx context.Context, dept Department, p Preparation,
 		}
 		sort.Strings(groupKeys)
 		for _, key := range groupKeys {
-			batch := groups[key]
-			submitted = true
-			_, err := call(ctx, e.API, importPath, Record{"hosId": CorpID, "hosName": p.HospitalName, "deptId": dept.ID, "deptName": dept.Name, "hosGoodsInfos": batch, "targetDeptId4imp": p.Target.ID, "specialized": batch[0]["isSpecialized"]})
-			if err != nil {
-				return fail(err)
+			for batch := range slices.Chunk(groups[key], productImportBatchSize) {
+				submitted = true
+				_, err := call(ctx, e.API, importPath, Record{"hosId": CorpID, "hosName": p.HospitalName, "deptId": dept.ID, "deptName": dept.Name, "hosGoodsInfos": batch, "targetDeptId4imp": p.Target.ID, "specialized": batch[0]["isSpecialized"]})
+				if err != nil {
+					return fail(err)
+				}
+				result.Imported += len(batch)
 			}
-			result.Imported += len(batch)
 		}
 		current, err := e.Source.DepartmentGoods(ctx, dept.ID, missing)
 		if err != nil {
@@ -222,9 +226,11 @@ func (e *Engine) Department(ctx context.Context, dept Department, p Preparation,
 			for _, good := range batch.Goods {
 				records = append(records, candidates[id][good.ID])
 			}
-			submitted = true
-			if _, err := call(ctx, e.API, shelfImportPath, Record{"stockShelfVo": batch.DTO, "stockShelfGoods": records}); err != nil {
-				return fail(err)
+			for chunk := range slices.Chunk(records, productImportBatchSize) {
+				submitted = true
+				if _, err := call(ctx, e.API, shelfImportPath, Record{"stockShelfVo": batch.DTO, "stockShelfGoods": chunk}); err != nil {
+					return fail(err)
+				}
 			}
 		}
 		progress("从数据库核对新增货位", 90)

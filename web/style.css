@@ -4,7 +4,8 @@
   background: #f2f5f9;
   font-size: 14px;
   --blue: #1976d2;
-  --border: #e5eaf0
+    --border: #e5eaf0;
+    --table-header-height: 43px;
 }
 
 * {
@@ -662,12 +663,14 @@ main {
 }
 
 select {
+    width: 112px;
+    max-width: 100%;
   background: white;
   color: #40516a;
   padding: 0 10px
 }
 
-.filter-field select {
+select.full-width-select {
   width: 100%
 }
 
@@ -726,7 +729,7 @@ select:focus {
   background: #f1f6fc;
   color: #526880;
   font-weight: 500;
-  height: 42px;
+    height: var(--table-header-height);
   position: sticky;
   top: 0;
   z-index: 2;
@@ -1746,10 +1749,6 @@ select:focus {
   gap: 12px 20px;
 }
 
-.compact-filter select {
-  width: auto;
-}
-
 .result-summary {
   color: #526880;
 }
@@ -1853,8 +1852,9 @@ select:focus {
 .material-table .column-sort {
   display: block;
   width: 100%;
-  height: 42px;
-  padding: 8px 14px;
+    height: calc(var(--table-header-height) - 1px);
+    line-height: calc(var(--table-header-height) - 1px);
+    padding: 0 14px;
   color: inherit;
   background: transparent;
   font-size: inherit;
@@ -1964,8 +1964,7 @@ select:focus {
   font-weight: 600;
 }
 
-.config-field input:not([type="checkbox"]),
-.config-field select {
+.config-field input:not([type="checkbox"]) {
   width: 100%;
   min-width: 0;
   min-height: 36px;
@@ -2150,7 +2149,10 @@ select:focus {
 .layout-empty { padding:12px 20px; }
  .bill-filters,.bill-paging { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin:12px 0; }
 .bill-filters label { display:grid; gap:4px; }
-.bill-filters input,.bill-filters select { width:145px; }
+
+.bill-filters input {
+    width: 145px;
+}
 .bill-filters select.bill-change-type { width:210px; }
 .bill-dialog { width:min(95vw,1300px); max-width:95vw; }
 .bill-dialog .layout-scroll { max-height:55vh; min-height:190px; }
@@ -2280,6 +2282,10 @@ select:focus {
   white-space: nowrap;
 }
 
+.stock-classification-table thead th {
+    height: var(--table-header-height);
+}
+
 .stock-classification-table :is(th, td):first-child {
   position: sticky;
   left: 0;
@@ -2317,6 +2323,10 @@ select:focus {
   margin:0;
   min-width:0;
 }
+
+.logistics-document-type {
+    width: 152px;
+}
 .soap-panel .filter-field > span {
   display:block;
   color:#607088;
@@ -2324,6 +2334,10 @@ select:focus {
   margin-bottom:8px;
 }
 .soap-panel .filter-field > input { width:100%; }
+
+.soap-panel .filter-field > select {
+    width: 256px;
+}
 .soap-details { border:0; margin:0; min-width:0; padding:0 20px 16px; }
 .soap-details legend { padding:0; font-weight:600; }
 .soap-details .logistics-filters { align-items:end; padding:10px 0; }
@@ -2426,7 +2440,6 @@ select:focus {
 .detail-filters { grid-template-columns: 1.3fr 1.3fr 1fr .9fr .9fr 1.35fr; }
 .detail-filters .logistics-departments { min-width:0; }
 .detail-filters .summary-dates { grid-column:span 3; }
-#page-consumption-detail span.column-sort { line-height:26px; }
 @media(max-width:1350px) {
   .detail-filters { grid-template-columns:repeat(4,minmax(0,1fr)); }
   .detail-filters .summary-dates { grid-column:span 2; }
@@ -2561,7 +2574,6 @@ select:focus {
 .consume-status { padding:4px 18px 14px; color:#49637c; }
 
 .report-export-progress { width: 130px; height: 14px; accent-color: var(--blue); }
-#page-stock-in span.column-sort, #page-stock-out span.column-sort { line-height: 26px; }
 
 .stock-filters {
   display: flex;
@@ -2818,8 +2830,6 @@ select:focus {
 }
 
 .schedule-level select {
-  width: auto;
-  min-width: 7rem;
   height: 36px;
 }
 
@@ -2882,4 +2892,151 @@ select:focus {
 
 .level-deduction-form input {
     width: 150px;
+}
+
+.permission-panel {
+    padding: 16px;
+}
+
+.permission-toolbar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+
+.permission-toolbar > input[type="search"] {
+    width: min(270px, 100%);
+}
+
+.permission-status {
+    margin: 10px 0;
+    overflow-wrap: anywhere;
+}
+
+.permission-status:empty {
+    display: none;
+}
+
+.user-role-departments {
+    width: min(240px, 100%);
+}
+
+.user-role-departments .dept-picker-toggle {
+    anchor-name: --user-role-departments;
+    padding-right: 30px;
+}
+
+.user-role-departments .dept-picker-toggle::after {
+    content: '';
+    position: absolute;
+    right: 13px;
+    top: 13px;
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 1px 1px 0;
+    transform: rotate(45deg);
+}
+
+.user-role-departments .dept-picker-popup[popover] {
+    position: fixed;
+    inset: auto;
+    position-anchor: --user-role-departments;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline, block-end span-all, block-start span-all;
+    position-visibility: anchors-visible;
+    width: min(440px, calc(100vw - 24px));
+    max-height: min(360px, calc(50dvh - 16px));
+    margin: 6px 0;
+    overflow: auto;
+}
+
+.permission-dialog {
+    width: min(630px, calc(100vw - 32px));
+}
+
+.permission-body,
+.permission-dialog > .permission-status {
+    padding: 0 20px;
+}
+
+.permission-body {
+    padding-top: 12px;
+}
+
+.permission-options,
+.permission-results {
+    max-height: 40vh;
+    overflow: auto;
+}
+
+.permission-options > .selection-toggle {
+    display: flex;
+    width: fit-content;
+    padding: 6px 2px;
+}
+
+.permission-results {
+    max-height: 22vh;
+    padding-left: 25px;
+    overflow-wrap: anywhere;
+}
+
+.permission-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 14px;
+}
+
+.permission-section {
+    padding: 12px;
+    border: 1px solid var(--line, #dce4ee);
+    border-radius: 6px;
+}
+
+.permission-section h3 {
+    margin: 0 0 12px;
+}
+
+.permission-section .permission-options {
+    max-height: 60vh;
+}
+
+.permission-tree details {
+    padding: 4px 0 4px 12px;
+}
+
+.permission-menu-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding-left: 14px;
+}
+
+.permission-menu-link {
+    color: var(--blue);
+    background: transparent;
+    border: 1px solid transparent;
+    padding: 4px 7px;
+    text-align: left;
+}
+
+.permission-menu-link:hover,
+.permission-menu-link[aria-current="true"] {
+    background: #eaf3ff;
+    color: var(--blue);
+}
+
+.permission-role-form {
+    display: grid;
+    gap: 8px;
+}
+
+@media (max-width: 800px) {
+    .permission-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }

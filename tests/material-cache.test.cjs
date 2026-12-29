@@ -117,6 +117,10 @@ class Element{
  scrollIntoView(){}
  showModal(){this.open=true;}
  close(){this.open=false;}
+
+    togglePopover(open) {
+        this.open = open;
+    }
  addEventListener(name,fn){(this.listeners[name]??=[]).push(fn);}
  querySelectorAll(tag){const result=[];for(const node of this.children){if(node.tagName===tag)result.push(node);result.push(...node.querySelectorAll(tag));}return result;}
  get value(){if(this.tagName==='select')return this._value??this.children[0]?.value??'';return this._value??'';}
@@ -487,7 +491,7 @@ test('financial month closes after the 10th, including year rollover',()=>{
  assert.equal(context.consumptionSummaryTotals([{qty:1.2,amount:1000.1},{qty:-0.3,amount:-0.03}]),'数量合计 0.90　总金额 1,000.07 元');
 });
 
-test('consumption summary uses only requested filters, remembers lock and exports all rows with ICD after certificate',async()=>{
+test('consumption summary uses only requested filters, remembers lock and exports product codes in order', async () => {
  const h=pageHarness();await settle();
  const page=new Element('section');page.root=true;h.context.page=page;
  const requests=[],filenames=[],create=h.context.el;
@@ -502,7 +506,17 @@ test('consumption summary uses only requested filters, remembers lock and export
   if(url==='/api/table-layout/consumption-summary')return null;
   assert.equal(url,'/api/reports/consumption-summary');
   requests.push(JSON.parse(options.body));
-  return {rows:Array.from({length:51},(_,i)=>({goods_id:String(i+1),price:1.25,qty:2,amount:2.5,icd_code:'001234567890123456789012345'}))};
+     return {
+         rows: Array.from({length: 51}, (_, i) => ({
+             goods_id: String(i + 1),
+             price: 1.25,
+             qty: 2,
+             amount: 2.5,
+             icd_code: '001234567890123456789012345',
+             platform_code: '000123',
+             his_code: '000456'
+         }))
+     };
  };
  for(const file of ['logistics.js','consumption-summary.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web',file),'utf8'),h.context);
  h.context.renderConsumptionSummary(page);await settle();
@@ -525,11 +539,11 @@ test('consumption summary uses only requested filters, remembers lock and export
  assert.equal(grid.querySelectorAll('input').length,0);
  await grid.querySelectorAll('button').find(b=>b.textContent==='导出').onclick();
  const {columns,rows}=h.exports[0].body;
- assert.deepEqual(columns.slice(14,17),['注册证号','医保编码(27位)','生产厂家']);
+    assert.deepEqual(columns.slice(14, 19), ['注册证号', '医保编码(27位)', '省平台编码', 'HIS编码', '生产厂家']);
  assert.equal(rows.length,51);
  assert.equal(rows[50][0],'51');
  assert.deepEqual(rows[0].slice(6,9),['1.25','2','2.5']);
- assert.equal(rows[0][15],'001234567890123456789012345');
+    assert.deepEqual(rows[0].slice(15, 18), ['001234567890123456789012345', '000123', '000456']);
  assert.match(filenames[0],/^SPD消耗汇总表_\d{8}_\d{6}\.xlsx$/);
 });
 
@@ -716,6 +730,9 @@ test('consumption detail keeps independent department filters, pages on server a
  const h=pageHarness();await settle();
  const page=new Element('section');page.root=true;
  const calls=[],filenames=[],create=h.context.el;
+    const savedOrder = ['dept', 'record_no', 'patient_name', 'stock_dept', 'goods_id', 'name', 'spec', 'used_at',
+        'price', 'qty', 'unit', 'amount', 'bill', 'supplier', 'manufacturer', 'second_kind', 'third_kind', 'mode',
+        'charging', 'expiry', 'batch', 'certificate', 'icd_code', 'delivery', 'volume'];
  let departmentLoads=0;
  h.context.el=(tag,...args)=>{
   const node=create(tag,...args);
@@ -728,10 +745,14 @@ test('consumption detail keeps independent department filters, pages on server a
    departmentLoads++;
    return {departments:[{id:'a',name:'一科'},{id:'b',name:'二科'}]};
   }
-  if(url==='/api/table-layout/consumption-detail')return null;
+     if (url === '/api/table-layout/consumption-detail') return {order: savedOrder};
   assert.equal(url,'/api/reports/consumption-detail');
   calls.push(JSON.parse(options.body));
-  return {query_id:'q',total:501,rows:[{goods_id:'0012',qty:2}]};
+     return {
+         query_id: 'q',
+         total: 501,
+         rows: [{goods_id: '0012', qty: 2, platform_code: '000123', his_code: '000456'}]
+     };
  };
  for(const file of ['logistics.js','consumption-summary.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/'+file),'utf8'),h.context);
  h.context.renderConsumptionReport(page,true);await settle();
@@ -761,13 +782,15 @@ test('consumption detail keeps independent department filters, pages on server a
  assert.equal(body.query_id,'q');
  assert.deepEqual(body.fields,['dept','record_no','patient_name','stock_dept','goods_id','name','spec','used_at',
   'price','qty','unit','amount','bill','supplier','manufacturer','second_kind','third_kind','mode',
-  'charging','expiry','batch','certificate','icd_code','delivery','volume']);
+     'charging', 'expiry', 'batch', 'certificate', 'icd_code', 'platform_code', 'his_code', 'delivery', 'volume']);
  for(const tag of ['th','td']){
   const cells=grid.querySelectorAll(tag);
   for(let i=1;i<=4;i++)assert.equal(cells[i].style.left,'var(--pin-'+i+')');
   assert.equal(cells[5].style.left,undefined);
  }
  assert.equal(grid.querySelectorAll('td')[5].textContent,'0012');
+    const codesAt = body.fields.indexOf('platform_code') + 1;
+    assert.deepEqual(grid.querySelectorAll('td').slice(codesAt, codesAt + 2).map(td => td.textContent), ['000123', '000456']);
  assert.match(filenames[0],/^SPD消耗明细表_\d{8}_\d{6}\.xlsx$/);
  form.querySelectorAll('button').find(b=>b.textContent==='重置').onclick();
  assert.equal(bill.value,'');
@@ -860,6 +883,76 @@ test('在途单仅提交勾选行的完整物资 ID，处理后刷新并清空�
     assert.match(dialog.querySelectorAll('summary')[0].textContent, /成功 1/);
 });
 
+test('用户角色表固定字段，本地翻页并导出选中用户或全部筛选结果', async () => {
+    const h = pageHarness();
+    await settle();
+    const page = new Element('section');
+    page.root = true;
+    const requests = [], downloads = [];
+    const rows = Array.from({length: 51}, (_, i) => ({
+        id: 'u' + i, userCode: String(i).padStart(4, '0'), ename: '用户' + i,
+        orgName: '示例科室', departmentId: 'd1', roleIds: i % 2 === 0 ? ['r1'] : []
+    }));
+    h.context.api = async (url, options) => {
+        requests.push(url);
+        if (url === '/api/user-roles') {
+            return {
+                departmentId: 'd1',
+                departments: [{id: 'd1', ename: '示例科室'}],
+                roles: [{id: 'r1', cname: '角色一'}]
+            };
+        }
+        assert.equal(url, '/api/user-roles/users');
+        assert.deepEqual(JSON.parse(options.body), {departmentIds: ['d1'], includeInactive: false});
+        return rows;
+    };
+    h.context.XLSX = {
+        ...xlsx, writeFile(book, filename) {
+            const file = xlsx.write(book, {type: 'buffer', bookType: 'xlsx'});
+            const saved = xlsx.read(file, {type: 'buffer'});
+            downloads.push({filename, rows: xlsx.utils.sheet_to_json(saved.Sheets['用户角色管理'], {header: 1})});
+        }
+    };
+    h.context.userRolePage = page;
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/permissions.js'), 'utf8'), h.context);
+    vm.runInContext('renderUserRoles(userRolePage)', h.context);
+    await settle();
+    const button = title => page.querySelectorAll('button').find(el => el.textContent === title);
+    assert.equal(button('示例科室').popoverTargetElement.popover, 'auto');
+    const headers = page.querySelectorAll('th').filter(el => el.className === 'data-column');
+    assert.deepEqual(headers.map(el => el.style.left), ['var(--pin-2)', 'var(--pin-3)', 'var(--pin-4)', undefined]);
+    assert.ok(headers.every(el => !el.draggable && !el.children[0].onclick));
+    assert.equal(button('字段设置'), undefined);
+    const tableRows = () => page.querySelectorAll('tbody')[0].children;
+    assert.equal(tableRows().length, 50);
+    await button('导出').onclick();
+    assert.match(downloads[0].filename, /^用户角色管理_51条_\d{14}\.xlsx$/);
+    assert.deepEqual(downloads[0].rows[0], ['序号', '用户编码', '用户名称', '科室名称', '角色一']);
+    assert.deepEqual(downloads[0].rows[1], [1, '0000', '用户0', '示例科室', '是']);
+    assert.equal(downloads[0].rows[2][4], '否');
+    const selectFirst = () => {
+        const checkbox = tableRows()[0].querySelectorAll('input')[0];
+        checkbox.checked = true;
+        checkbox.onchange();
+    };
+    selectFirst();
+    button('下一页').onclick();
+    assert.equal(tableRows().length, 1);
+    selectFirst();
+    const search = page.querySelectorAll('input').find(el => el.placeholder === '搜索用户名称、编码或科室');
+    search.value = '无匹配';
+    search.oninput();
+    await button('导出选中内容').onclick();
+    assert.deepEqual(downloads[1].rows.slice(1).map(row => row[1]), ['0000', '0050']);
+    button('清空选择').onclick();
+    assert.equal(button('导出').disabled, true);
+    search.value = '用户50';
+    search.oninput();
+    await button('导出').onclick();
+    assert.deepEqual(downloads[2].rows.slice(1), [[1, '0050', '用户50', '示例科室', '是']]);
+    assert.deepEqual(requests, ['/api/user-roles', '/api/user-roles/users']);
+});
+
 test('科室管理全量展示，新增和编辑弹窗保存后刷新', async () => {
     const h = pageHarness();
     await settle();
@@ -893,8 +986,8 @@ test('科室管理全量展示，新增和编辑弹窗保存后刷新', async ()
     assert.equal(body.children.length, 80);
     assert.equal(body.querySelectorAll('input').length, 0);
     assert.equal(grid.querySelectorAll('select').length, 0);
-    assert.equal(body.children[0].children[4].textContent, '医技');
-    assert.equal(body.children[1].children[4].textContent, '临床');
+    assert.equal(body.children[0].children[4].textContent, '医技科室');
+    assert.equal(body.children[1].children[4].textContent, '临床科室');
     const add = grid.children[0].children[0];
     assert.equal(add.textContent, '新增');
     add.onclick();
@@ -908,12 +1001,19 @@ test('科室管理全量展示，新增和编辑弹窗保存后刷新', async ()
     grid.querySelectorAll('tbody')[0].querySelectorAll('button')[0].onclick();
     const edit = page.querySelectorAll('form').at(-1);
     assert.equal(edit.querySelectorAll('input')[0].readOnly, true);
+    const kind = edit.querySelectorAll('select')[0];
+    assert.deepEqual(kind.children.map(option => [option.value, option.textContent]), [
+        ['0', '临床科室'], ['1', '设备科'], ['2', '供应室'],
+        ['3', '检验科'], ['4', '医技科室'], ['5', '行政科室']
+    ]);
+    assert.equal(kind.value, '4');
+    kind.value = '5';
     edit.querySelectorAll('input').at(-1).value = '修改';
     await edit.onsubmit({
         preventDefault() {
         }
     });
-    assert.deepEqual(writes[1], {...rows[0], remark: '修改'});
+    assert.deepEqual(writes[1], {...rows[0], kind: '5', remark: '修改'});
     assert.equal(reads, 3);
 });
 

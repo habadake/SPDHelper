@@ -112,7 +112,7 @@ func TestDepartments(t *testing.T) {
 		t.Fatal(create)
 	}
 	next(base + "updateSysOrg")
-	const edit = `{"id":"d","version":2,"name":"新","kind":"4","erp":"002","remark":"备注","address":"地址"}`
+	const edit = `{"id":"d","version":2,"name":"新","kind":"5","erp":"002","remark":"备注","address":"地址"}`
 	m.ExpectQuery("FROM sys_org WHERE corp_id").WithArgs("h", "d", 2).WillReturnRows(sqlmock.NewRows([]string{"kind"}))
 	check(edit, 409, "已变更")
 	m.ExpectQuery("FROM sys_org WHERE corp_id").WithArgs("h", "d", 2).WillReturnRows(sqlmock.NewRows([]string{"kind"}).AddRow("0"))
@@ -121,7 +121,7 @@ func TestDepartments(t *testing.T) {
 	next(base + "getSysOrg")
 	next(org + "getTheOrg")
 	form := next(org + "update")
-	if form["cname"] != "新" || form["ename"] != "新" || form["ordinal"] != float64(9) || form["ext4"] != "sub" || form["erpCode"] != "002" || form["address"] != "地址" || form["remark"] != "备注" {
+	if form["cname"] != "新" || form["ename"] != "新" || form["ordinal"] != float64(9) || form["ext4"] != "sub" || form["deptKind"] != "5" || form["erpCode"] != "002" || form["address"] != "地址" || form["remark"] != "备注" {
 		t.Fatal(form)
 	}
 	if next(base + "updateSysOrg")["ext5"] != "parent" {

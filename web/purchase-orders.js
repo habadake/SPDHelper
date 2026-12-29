@@ -237,7 +237,7 @@ function renderPurchaseOrders(content) {
     }
     const wrapper = el('div', 'filter-field');
     const labelNode = el('label', '', label);
-    const control = el(Array.isArray(type) ? 'select' : 'input');
+      const control = Array.isArray(type) ? el('select', 'full-width-select') : el('input');
     control.id = 'purchase-order-filter-' + name;
     labelNode.htmlFor = control.id;
     if (Array.isArray(type)) {

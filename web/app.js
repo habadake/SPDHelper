@@ -24,6 +24,9 @@ const modules = [
             name: '基础工具',
             items: [['dept', '科室管理', '查询、新增和编辑科室资料'], ['dept-staff', '科室人员管理', '按科室查询人员、重置密码'], ['scheduled-tasks', '定时任务', '管理耗材全量更新和院区一键导入'], ['rfid', 'RFID 与二维码', '瑞华 RFID 打印、唯一码二维码']]
         }, {
+            name: '权限管理',
+            items: [['user-roles', '用户角色管理', '按科室查询用户并批量分配或回收角色'], ['role-permissions', '角色权限分配', '维护角色及其菜单与功能权限']]
+        }, {
             name: '接口协同',
             items: [['spc', 'SPC 接口重推', 'SPC101 / SPC102 及价表启停'], ['his', 'HIS 价表维护', '价表启停、调价及高值标识维护'], ['soap', 'SPD / HRP 接口', '查询与调用 SPD 和 HRP 接口']]
         }]
@@ -418,6 +421,8 @@ function renderPage(content, selected) {
   else if (selected[0] === 'dept') renderDepartments(content);
   else if (selected[0] === 'scheduled-tasks') renderScheduledTasks(content);
   else if (selected[0] === 'dept-staff') renderDepartmentStaff(content);
+  else if (selected[0] === 'user-roles') renderUserRoles(content);
+  else if (selected[0] === 'role-permissions') renderRolePermissions(content);
   else if (selected[0] === 'logistics-suppliers') renderLogisticsSuppliers(content);
   else if (selected[0] === 'purchase-orders') renderPurchaseOrders(content);
   else if (selected[0] === 'consume') renderConsume(content); else if (selected[0] === 'exception') renderCabinetExceptions(content); else if (selected[0] === 'epc') renderEPC(content); else if (selected[0] === 'change-details') renderChangeDetails(content); else if (selected[0] === 'change-bills') renderChangeBills(content); else if (selected[0] === 'goods' || selected[0] === 'export') renderMaterials(content); else if (selected[0] === 'overview') renderOverview(content); else {
