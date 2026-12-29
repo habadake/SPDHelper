@@ -2,7 +2,7 @@
 
 function renderDepartments(content) {
     const url = '/api/departments';
-    const kinds = {0: '临床', 1: '设备', 2: '供应室', 3: '检验', 4: '医技', 5: '行政'};
+    const kinds = {0: '临床科室', 1: '设备科', 2: '供应室', 3: '检验科', 4: '医技科室', 5: '行政科室'};
     const add = el('button', '', '新增');
     const refresh = el('button', 'secondary', '刷新');
     const grid = new LayoutTable('dept', [
@@ -66,7 +66,7 @@ function renderDepartments(content) {
         name.autofocus = true;
         const address = field('address', '地址', 36);
         const kind = field('kind', '科室类型');
-        const options = ['0', '4'];
+        const options = Object.keys(kinds);
         if (row?.kind && !options.includes(row.kind)) options.push(row.kind);
         for (const value of options) kind.append(new Option(kinds[value] || value, value));
         kind.value = row?.kind || '0';
@@ -257,6 +257,7 @@ function editDepartmentStaff(content, url, row, defaultOrg, reload) {
             continue;
         }
         const input = el(type === 'select' || type === 'textarea' ? type : 'input');
+        if (key === 'branchId' || key === 'userAddress') input.className = 'full-width-select';
         if (input.tagName.toLowerCase() === 'input') input.type = type || 'text';
         caption.htmlFor = input.id = 'staff-edit-' + key;
         input.name = key;

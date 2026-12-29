@@ -48,7 +48,7 @@ func (a *countingAPI) Do(ctx context.Context, path string, payload any) (map[str
 	return response, err
 }
 
-func TestDepartmentSubmitsCompleteProductAndShelfSelections(t *testing.T) {
+func TestDepartmentSubmitsProductAndShelfSelectionsInBatches(t *testing.T) {
 	preparation := Preparation{Target: Department{ID: "center", Name: "SPD运营中心"}, HospitalName: "医院"}
 	dtos := map[string]Record{}
 	for i := 0; i < 200; i++ {
@@ -72,8 +72,8 @@ func TestDepartmentSubmitsCompleteProductAndShelfSelections(t *testing.T) {
 	if result.Status != "success" || result.Imported != 200 || result.Maintained != 200 {
 		t.Fatalf("批量导入失败: %+v", result)
 	}
-	if !reflect.DeepEqual(api.importSizes, []int{200}) || !reflect.DeepEqual(api.shelfSizes["normal-first"], []int{120}) || !reflect.DeepEqual(api.shelfSizes["high-first"], []int{80}) {
-		t.Fatalf("未一次提交完整分组: import=%v shelves=%v", api.importSizes, api.shelfSizes)
+	if !reflect.DeepEqual(api.importSizes, []int{50, 50, 50, 50}) || !reflect.DeepEqual(api.shelfSizes["normal-first"], []int{50, 50, 20}) || !reflect.DeepEqual(api.shelfSizes["high-first"], []int{50, 30}) {
+		t.Fatalf("提交批次不符合预期: import=%v shelves=%v", api.importSizes, api.shelfSizes)
 	}
 	// A second run with all goods already imported and correctly shelved needs no writes or pending-goods lookup.
 	writes := len(api.writes)

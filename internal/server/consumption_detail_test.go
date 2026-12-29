@@ -94,13 +94,13 @@ func TestDetailPagesAndExport(t *testing.T) {
 	stmt.ExpectQuery().WithArgs("2026-12-23", "2026-12-24", 500, 0).WillReturnRows(first)
 	stmt.ExpectQuery().WithArgs("2026-12-23 10:00:00", "2026-12-24", 500, 500).WillReturnRows(keys().AddRow("500", "2026-12-23 10:00:00", "B", 2, "u").AddRow("501", "2026-12-23 10:01:00", "A", 20, "v"))
 	page := func(n int) *sqlmock.Rows {
-		rows := sqlmock.NewRows([]string{"price", "qty", "amount", "icd_code", "record_no", "patient_name", "dept", "stock_dept", "goods_id"})
+		rows := sqlmock.NewRows([]string{"price", "qty", "amount", "icd_code", "platform_code", "his_code", "record_no", "patient_name", "dept", "stock_dept", "goods_id"})
 		for i := 0; i < n; i++ {
-			rows.AddRow("12.50", "-2", "-25.00", "001234567890123456789012345", "0007", "测试", "一科", "二科", "0012")
+			rows.AddRow("12.50", "-2", "-25.00", "001234567890123456789012345", "000123", "000456", "0007", "测试", "一科", "二科", "0012")
 		}
 		return rows
 	}
-	selectPage := regexp.QuoteMeta("SELECT SUBSTRING_INDEX(t.hos_goods_id, '-', -1) AS goods_id") + ".*g.icd_code AS icd_code.*su.patient_id AS record_no, p.cname AS patient_name.*ORDER BY page.seq LIMIT"
+	selectPage := regexp.QuoteMeta("SELECT SUBSTRING_INDEX(t.hos_goods_id, '-', -1) AS goods_id") + ".*g.icd_code AS icd_code, g.hit_code AS platform_code, g.erp_code AS his_code.*su.patient_id AS record_no, p.cname AS patient_name.*ORDER BY page.seq LIMIT"
 	mock.ExpectQuery(selectPage).WithArgs("501", "v", "A", "500", "u", "B", 2).WillReturnRows(page(2))
 	w := post(s.consumptionDetail, `{"filters":{"start_date":"2026-12-23","end_date":"2026-12-23"},"page":1,"page_size":2}`, 200)
 	var data struct {
@@ -111,12 +111,15 @@ func TestDetailPagesAndExport(t *testing.T) {
 	if err = json.Unmarshal(w.Body.Bytes(), &data); err != nil || len(data.Rows) != 2 || data.Total != 502 || data.Rows[0]["qty"] != -2.0 || data.Rows[0]["price"] != 12.5 || data.Rows[0]["amount"] != -25.0 || data.Rows[0]["record_no"] != "0007" {
 		t.Fatal(data, err)
 	}
+	if data.Rows[0]["platform_code"] != "000123" || data.Rows[0]["his_code"] != "000456" {
+		t.Fatal("unexpected product codes", data.Rows[0])
+	}
 	mock.ExpectQuery(selectPage).WillReturnRows(page(2))
 	post(s.consumptionDetail, fmt.Sprintf(`{"query_id":%q,"page":2,"page_size":500}`, data.Token), 200)
 	post(s.consumptionDetail, fmt.Sprintf(`{"query_id":%q,"page":3,"page_size":500}`, data.Token), 400)
 	mock.ExpectQuery(selectPage).WillReturnRows(page(500))
 	mock.ExpectQuery(selectPage).WillReturnRows(page(2))
-	w = post(s.exportConsumptionDetail, fmt.Sprintf(`{"query_id":%q,"fields":["dept","record_no","patient_name","stock_dept","goods_id","price","qty","amount","icd_code"]}`, data.Token), 200)
+	w = post(s.exportConsumptionDetail, fmt.Sprintf(`{"query_id":%q,"fields":["dept","record_no","patient_name","stock_dept","goods_id","price","qty","amount","icd_code","platform_code","his_code"]}`, data.Token), 200)
 	_, params, err := mime.ParseMediaType(w.Header().Get("Content-Disposition"))
 	if err != nil || !regexp.MustCompile(`^SPD消耗明细表_\d{8}_\d{6}\.xlsx$`).MatchString(params["filename"]) {
 		t.Fatal(err, params)
@@ -138,6 +141,8 @@ func TestDetailPagesAndExport(t *testing.T) {
 		`xSplit="5" ySplit="1" topLeftCell="F2" activePane="bottomRight" state="frozen"`,
 		`r="F503" s="0" t="inlineStr"><is><t xml:space="preserve">0012</t>`,
 		`r="G503" s="2"><v>12.5`, `r="H503" s="2"><v>-2`, `r="I503" s="2"><v>-25`,
+		`r="K503" s="0" t="inlineStr"><is><t xml:space="preserve">000123</t>`,
+		`r="L503" s="0" t="inlineStr"><is><t xml:space="preserve">000456</t>`,
 		">0007</t>", ">001234567890123456789012345</t>", ">502</t>",
 	} {
 		if !bytes.Contains(raw, []byte(v)) {

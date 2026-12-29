@@ -26,6 +26,7 @@ func TestSummaryFilters(t *testing.T) {
 		"t.out_date >= ? AND t.out_date < ?", "COALESCE(sui.operation_room, su.operation_room, t.out_dept_id) IN (?,?)",
 		"g.goods_name LIKE ? OR g.goods_gg LIKE ?", "t.pur_mode IN (20,25)", "t.prov_id = ?",
 		"g.hos_mfrs_name LIKE ?", "g.charging = ?", "t.normal_contract_id IS NOT NULL",
+		"MAX(icd_code), MAX(platform_code), MAX(his_code)", "g.hit_code AS platform_code, g.erp_code AS his_code",
 		"HAVING SUM(amount) <> 0", "ORDER BY dept ASC, CAST(goods_id AS UNSIGNED) ASC",
 	} {
 		if !strings.Contains(q, part) {
@@ -59,8 +60,8 @@ func TestSummaryRowTypes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	mock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows(strings.Fields("dept id name spec unit price qty amount mode charging second third supplier certificate icd mfr kind content volume finance")).
-		AddRow("一科", "0002", "针", nil, "支", "12.50", "-2.00", "-25.00", "单元包", "否", nil, nil, "供方", "注册证", "001234567890123456789012345", "厂家", "否", nil, "是", nil))
+	mock.ExpectQuery("SELECT").WillReturnRows(sqlmock.NewRows(strings.Fields("dept id name spec unit price qty amount mode charging second third supplier certificate icd platform his mfr kind content volume finance")).
+		AddRow("一科", "0002", "针", nil, "支", "12.50", "-2.00", "-25.00", "单元包", "否", nil, nil, "供方", "注册证", "001234567890123456789012345", "000123", "000456", "厂家", "否", nil, "是", nil))
 	rows, err := readConsumptionSummary(t.Context(), db, "SELECT", nil)
 	if err != nil || len(rows) != 1 {
 		t.Fatal(err, rows)
@@ -69,7 +70,8 @@ func TestSummaryRowTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{`"goods_id":"0002"`, `"price":12.5`, `"qty":-2`, `"amount":-25`, `"icd_code":"001234567890123456789012345"`, `"manufacturer":"厂家"`} {
+	for _, field := range []string{`"goods_id":"0002"`, `"price":12.5`, `"qty":-2`, `"amount":-25`,
+		`"icd_code":"001234567890123456789012345"`, `"platform_code":"000123"`, `"his_code":"000456"`, `"manufacturer":"厂家"`} {
 		if !strings.Contains(string(b), field) {
 			t.Error(field, string(b))
 		}

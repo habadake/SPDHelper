@@ -6,15 +6,21 @@ function renderScheduledTasks(content) {
     const page = el('div', 'schedules'), header = el('div', 'schedule-row');
     const refresh = el('button', 'secondary', '刷新状态');
     const list = el('div', 'schedule-list'), notice = el('div', 'schedule-note');
+    let submitting = 0;
     notice.setAttribute('role', 'status');
     header.append(el('h2', '', '定时任务'), refresh);
     page.append(header, notice, list);
     content.append(page);
 
+    function updateRefresh() {
+        refresh.disabled = list.inert || submitting > 0 || pending.size > 0;
+    }
+
     function card(task) {
         const importing = task.id === 'branch-import';
         const alert = task.id === 'adjustment-failure';
         const form = el('form', 'panel schedule-card'), title = el('div', 'panel-heading');
+        const taskEndpoint = endpoint + '/' + task.id;
         form.noValidate = true;
         const name = task.title;
         const options = el('div', 'schedule-options');
@@ -39,7 +45,11 @@ function renderScheduledTasks(content) {
         message.setAttribute('role', 'status');
         const frequency = alert ? el('span', 'schedule-interval', '每分钟检查一次') : interval;
         options.append(el('h2', '', name), frequency, message);
-        title.append(options, alert ? el('span', 'schedule-note', '始终启用') : enabledLabel);
+        const actions = el('div', 'schedule-actions'), run = el('button', '', '立即执行');
+        run.type = 'button';
+        run.setAttribute('aria-label', '立即执行' + name);
+        actions.append(alert ? el('span', 'schedule-note', '始终启用') : enabledLabel, run);
+        title.append(options, actions);
         const username = el('input');
         body.append(el('p', '', alert
             ? '首次检查只记录已有失败单。发现新的调价单生效失败时，按单号发送 Bark 告警。发送失败后自动重试。'
@@ -90,7 +100,9 @@ function renderScheduledTasks(content) {
             const format = value => new Date(value).toLocaleString('zh-CN', {hour12: false});
             const last = el('span', '', '上次执行　' + (data.result ? format(data.last_run) + ' · ' + data.result : '本次启动后尚未执行'));
             last.classList.toggle('failed', data.failed || data.result === '执行失败');
-            const next = !data.enabled ? '已停用' : data.running ? '执行结束后更新' : format(data.next_run);
+            const next = !data.enabled ? '已停用'
+                : data.running ? '执行结束后更新'
+                    : data.queued ? '等待执行' : format(data.next_run);
             history.replaceChildren(last, el('span', '', '下次执行　' + next));
             if (data.running) history.prepend(el('span', 'schedule-running', '执行中'));
         }
@@ -115,11 +127,16 @@ function renderScheduledTasks(content) {
         function markPending(active) {
             if (active) pending.add(task.id);
             else pending.delete(task.id);
-            refresh.disabled = pending.size > 0;
+            updateRun();
+            updateRefresh();
         }
 
         let saved = JSON.stringify(readSettings());
-        let timer, saving = false;
+        let timer, saving = false, savedEnabled = task.enabled, starting = false;
+
+        function updateRun() {
+            run.disabled = !savedEnabled || starting || pending.has(task.id);
+        }
 
         async function save() {
             if (saving) return;
@@ -139,8 +156,9 @@ function renderScheduledTasks(content) {
             markPending(true);
             showMessage('保存中…');
             try {
-                const data = await api(endpoint + '/' + task.id, {method: 'PUT', body});
+                const data = await api(taskEndpoint, {method: 'PUT', body});
                 saved = body;
+                savedEnabled = alert || settings.enabled;
                 status(data);
                 showMessage('已保存');
             } catch (error) {
@@ -183,11 +201,36 @@ function renderScheduledTasks(content) {
             event.preventDefault();
             return saveNow();
         };
+        updateRun();
+        run.onclick = async () => {
+            if (run.disabled) return;
+            if (importing && !confirm('立即使用已保存的 SPD 账号，向该账号的默认院区提交全部产品的导入？')) return;
+            starting = true;
+            submitting++;
+            run.setAttribute('aria-busy', 'true');
+            updateRun();
+            updateRefresh();
+            showMessage('正在提交任务…');
+            try {
+                const result = await api(taskEndpoint + '/run', {method: 'POST'});
+                showMessage(result.message);
+            } catch (error) {
+                if (error.status === 401) return showLogin(error.message);
+                showMessage(error.message, true);
+            } finally {
+                starting = false;
+                submitting--;
+                run.removeAttribute('aria-busy');
+                updateRun();
+                updateRefresh();
+            }
+        };
         return form;
     }
 
     refresh.onclick = async () => {
-        refresh.disabled = list.inert = true;
+        list.inert = true;
+        updateRefresh();
         notice.textContent = '正在读取任务…';
         try {
             const tasks = await api(endpoint);
@@ -197,7 +240,8 @@ function renderScheduledTasks(content) {
             if (error.status === 401) return showLogin(error.message);
             notice.textContent = error.message;
         } finally {
-            refresh.disabled = list.inert = false;
+            list.inert = false;
+            updateRefresh();
         }
     };
     refresh.onclick();

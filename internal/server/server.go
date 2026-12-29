@@ -45,7 +45,7 @@ var publicPaths = [...]string{
 	"/material-cache.js",
 	"/materials-page.js",
 	"/material-change.js",
-	"/dept-import.js", "/departments.js",
+	"/dept-import.js", "/departments.js", "/permissions.js",
 	"/favicon.png",
 }
 
@@ -74,6 +74,7 @@ type Server struct {
 	consumeMu           sync.Mutex
 	levelAdjustMu       sync.Mutex
 	logisticsSupplierMu sync.Mutex
+	permissionMu        sync.Mutex
 	purchaseOrderCloses sync.Map
 }
 
@@ -144,6 +145,7 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("GET /api/settings/config", editor.serve)
 	mux.HandleFunc("GET /api/scheduled-tasks", s.scheduledTasks)
 	mux.HandleFunc("PUT /api/scheduled-tasks/{id}", s.scheduledTasks)
+	mux.HandleFunc("POST /api/scheduled-tasks/{id}/run", s.scheduledTasks)
 	mux.HandleFunc("GET /api/soap/interfaces", s.soapInterfaces)
 	mux.HandleFunc("POST /api/soap/call", s.soapCall)
 	mux.HandleFunc("POST /api/reports/consumption-summary", s.consumptionSummary)
@@ -205,6 +207,11 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("GET /api/department-staff/addresses", s.departmentStaff)
 	mux.HandleFunc("POST /api/department-staff", s.departmentStaff)
 	mux.HandleFunc("POST /api/department-staff/reset-password", s.departmentStaff)
+	mux.HandleFunc("GET /api/user-roles", s.userRoles)
+	mux.HandleFunc("POST /api/user-roles/{action}", s.userRoles)
+	mux.HandleFunc("GET /api/role-permissions", s.rolePermissions)
+	mux.HandleFunc("GET /api/role-permissions/elements", s.rolePermissions)
+	mux.HandleFunc("POST /api/role-permissions/{action}", s.rolePermissions)
 	mux.HandleFunc("POST /api/departments", s.departments)
 	mux.HandleFunc("GET /api/dept-import/departments", s.importDepartments)
 	mux.HandleFunc("POST /api/dept-import/jobs", s.startImportJob)

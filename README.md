@@ -5,7 +5,7 @@
 ## 启动
 
 ```powershell
-go run ./cmd/spdhelper -config config.json
+go run . -config config.json
 ```
 
 访问 **http://localhost:8080**。当前工作目录中的 `config.json` 已配置用户提供的原站地址、数据库只读账号和测试账号。登录页手动输入 SPD 账号密码，不预填凭据。
@@ -15,7 +15,7 @@ go run ./cmd/spdhelper -config config.json
 ```powershell
 Copy-Item config.example.json config.json
 # 编辑 config.json 中的账号与配置
-go build -o bin/spdhelper.exe ./cmd/spdhelper
+go build -o bin/spdhelper.exe .
 ./bin/spdhelper.exe -config config.json
 ```
 
@@ -120,7 +120,7 @@ Linux 首次运行前使用 `chmod +x spdhelper-linux-amd64` 赋予执行权限�
 ## 结构与扩展
 
 ```text
-cmd/spdhelper/       启动与服务生命周期
+main.go             启动与服务生命周期
 internal/config/    JSON 配置与校验
 internal/spd/       SPD 登录、鉴权与统一 API 客户端
 internal/session/   加密、持久化、撤销会话
@@ -141,7 +141,7 @@ reference/          原始附件备份与提取的 Python / SQL，仅作参考
 ```powershell
 go test ./...
 go vet ./...
-go build -o bin/spdhelper.exe ./cmd/spdhelper
+go build -o bin/spdhelper.exe .
 ```
 
 测试覆盖登录 hash/rcode、原站 Cookie、动态鉴权头、Cookie 属性、会话加密持久化、重启恢复、网络故障保留会话、鉴权失败撤销与旧 Cookie 重放拒绝、跨站请求拒绝、配置/参考文件不可通过 HTTP 读取。

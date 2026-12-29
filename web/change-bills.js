@@ -126,7 +126,8 @@ class LayoutTable {
       lockedColumns = pinnedColumns,
         orderMigration = null,
         sortable = true,
-        exportAll = null
+        exportAll = null,
+        onPageRows = null
     } = {}) {
     this.id = id;
         this.orderMigration = orderMigration;
@@ -186,6 +187,7 @@ class LayoutTable {
     this.loadPage = loadPage;
     this.sortable = sortable;
     this.exportAll = exportAll;
+        this.onPageRows = onPageRows;
     this.loadedPageSize = pageSize;
     this.pagination = new TablePagination({mode:paginationMode,pageSize,onChange:(page,size)=>this.changePage(page,size)});
     this.root.append(this.controls, this.wrap, this.pagination.root);
@@ -274,7 +276,7 @@ class LayoutTable {
     this.selectionSummary.textContent = '已选 ' + this.selected.size + ' 条';
     this.clearSelection.disabled = !this.selected.size;
       if (this.selectionButton) this.selectionButton.disabled = !this.selected.size;
-    const exportDisabled = !this.rows.length || !!this.exporting;
+      const exportDisabled = !this.hasExportRows() || !!this.exporting;
     if (this.exportButton) {
       this.exportButton.disabled = exportDisabled;
       this.exportButton.textContent = this.exporting === this.exportButton ? '正在导出…' : this.selected.size ? '导出选中内容' : '导出';
@@ -336,9 +338,16 @@ class LayoutTable {
     let dragged=null;
     for(const field of fields){
       const startWidth=this.widths[field.key]||field.width,col=widths.add(startWidth,true);
-      const th=el('th','data-column'),button=el(this.sortable?'button':'span','column-sort',field.label),handle=el('span','column-resize');
+        const sortable = this.sortable && field.display.sortable !== false;
+        const th = el('th', 'data-column'), button = el(sortable ? 'button' : 'span', 'column-sort', field.label),
+            handle = el('span', 'column-resize');
       if(this.sort===field.key)button.append(el('span','sort-arrow',this.direction===-1?'▼':'▲'));
-      if(this.sortable)button.onclick=()=>{this.direction=this.sort===field.key?-(this.direction||1):1;this.sort=field.key;this.save();this.render();};
+        if (sortable) button.onclick = () => {
+            this.direction = this.sort === field.key ? -(this.direction || 1) : 1;
+            this.sort = field.key;
+            this.save();
+            this.render();
+        };
       const movable=!!this.id && this.order.indexOf(field.key)>=this.lockedCount;
       th.draggable=movable;
       th.ondragstart=e=>{if(!movable){e.preventDefault();return;}dragged=field.key;e.dataTransfer.setData('text/plain',field.key);};
@@ -362,7 +371,8 @@ class LayoutTable {
     }
     if(this.actions.length){widths.addActionColumn();const th=el('th','material-action-column');th.append(el('span','table-action-content','操作'));header.append(th);}
     head.append(header);
-    for(const [index,row] of this.pagination.rows(this.sorted()).entries()){
+      const pageRows = this.pagination.rows(this.sorted());
+      for (const [index, row] of pageRows.entries()) {
       const tr=el('tr',this.selected.has(row)?'selected-row':'');
       tr.append(el('td','row-number-column',String((this.pagination.page-1)*this.pagination.size+index+1)));
       if(this.showSelectAll){
@@ -425,9 +435,14 @@ class LayoutTable {
     table.append(widths.group,head,body);this.wrap.replaceChildren(table);
     widths.observe();
     if(!this.rows.length)this.wrap.append(el('p','muted layout-empty','暂无数据'));
+      this.onPageRows?.(pageRows);
+  }
+
+    hasExportRows() {
+        return this.rows.length > 0 || Boolean(this.exportAll && this.selected.size);
   }
   async runExport(button, summary) {
-    if (this.exporting || !this.rows.length) return;
+      if (this.exporting || !this.hasExportRows()) return;
     this.exporting = button;
     this.error.textContent = '';
     button.setAttribute('aria-busy', 'true');

@@ -134,7 +134,9 @@ function renderMaterials(content){
   form.append(textFields[0],supplier.group,...textFields.slice(1));
   const statusFilters=el('div','status-filters');
   for(const [name,label] of [['pur_mode','物资类型'],['enabled','启用'],['purchasable','是否采购'],['temporary','是否临采'],['volume','是否带量']]){
-    const group=el('div','filter-field compact-filter'),select=el('select');select.id='filter-'+name;select.name=name;
+      const group = el('div', 'filter-field'), select = el('select');
+      select.id = 'filter-' + name;
+      select.name = name;
     const choices=name==='pur_mode'?[['','全部'],['10','低值'],['20','高值'],['60','试剂']]:[['','全部'],['yes','是'],['no','否']];
     for(const [value,text] of choices){const option=el('option','',text);option.value=value;select.append(option);}select.value=state.draft[name]||'';
     const title=el('label','',label);title.htmlFor=select.id;group.append(title,select);statusFilters.append(group);
