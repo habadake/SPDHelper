@@ -201,6 +201,25 @@ func (m *Manager) Install(ctx context.Context, expected string) error {
 	if !status.Installable || status.Latest != expected {
 		return fmt.Errorf("可用版本已变化或无法安装，请重新检查更新")
 	}
+	return m.stage(ctx, status, a)
+}
+
+// InstallLatest checks and stages an available release under the same lock as a manual install.
+// The caller shuts down the server after recording that installation was staged.
+func (m *Manager) InstallLatest(ctx context.Context) (Status, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.started {
+		return Status{}, fmt.Errorf("已有更新正在执行")
+	}
+	status, a, err := m.latest(ctx)
+	if err != nil || !status.Installable {
+		return status, err
+	}
+	return status, m.stage(ctx, status, a)
+}
+
+func (m *Manager) stage(ctx context.Context, status Status, a asset) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err

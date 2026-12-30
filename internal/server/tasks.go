@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -30,11 +31,24 @@ func (t *scheduledTask) reset(settings taskSettings) {
 	if t.Enabled && t.ID == adjustmentTask {
 		t.Next = time.Now()
 	} else if t.Enabled {
-		t.Next = time.Now().Add(time.Duration(t.Minutes) * time.Minute)
+		t.Next = t.nextRun(time.Now())
 	} else {
 		t.Queued = false
 	}
 	t.wake()
+}
+
+func (t *scheduledTask) nextRun(now time.Time) time.Time {
+	if t.ID != updateTask {
+		return now.Add(time.Duration(t.Minutes) * time.Minute)
+	}
+	at, _ := time.Parse(dailyTimeFormat, t.DailyTime)
+	year, month, day := now.Date()
+	next := time.Date(year, month, day, at.Hour(), at.Minute(), 0, 0, now.Location())
+	if !next.After(now) {
+		next = time.Date(year, month, day+1, at.Hour(), at.Minute(), 0, 0, now.Location())
+	}
+	return next
 }
 
 func (t *scheduledTask) wake() {
@@ -54,6 +68,14 @@ func (s *Server) configureTasks(settings map[string]taskSettings) {
 		t.Queued = false
 		t.reset(settings[id])
 	}
+	if task := s.tasks[updateTask]; task != nil {
+		last, result, failed, err := loadSoftwareUpdateResult(s.Config.Server.DataDir)
+		if err != nil {
+			log.Printf("读取软件自动更新结果失败：%v", err)
+		} else {
+			task.Last, task.Result, task.Failed = last, result, failed
+		}
+	}
 }
 
 func (s *Server) scheduledTasks(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +88,7 @@ func (s *Server) scheduledTasks(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		s.taskMu.Lock()
-		tasks := []scheduledTask{*s.tasks[snapshotTask], *s.tasks[importTask], *s.tasks[adjustmentTask]}
+		tasks := []scheduledTask{*s.tasks[snapshotTask], *s.tasks[importTask], *s.tasks[adjustmentTask], *s.tasks[updateTask]}
 		s.taskMu.Unlock()
 		respond(w, 200, tasks)
 		return
@@ -90,7 +112,22 @@ func (s *Server) scheduledTasks(w http.ResponseWriter, r *http.Request) {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	d.DisallowUnknownFields()
 	var settings taskSettings
-	if t.ID == adjustmentTask {
+	switch t.ID {
+	case updateTask:
+		var daily struct {
+			Enabled   *bool  `json:"enabled"`
+			DailyTime string `json:"daily_time"`
+		}
+		if d.Decode(&daily) != nil || d.Decode(new(any)) != io.EOF || daily.Enabled == nil {
+			respond(w, 400, map[string]string{"message": "软件自动更新设置格式无效"})
+			return
+		}
+		settings = taskSettings{Enabled: *daily.Enabled, DailyTime: daily.DailyTime, NotifyLevel: notificationActive}
+		if !settings.valid(t.ID) {
+			respond(w, 400, map[string]string{"message": "请选择有效的每日执行时间（HH:mm）"})
+			return
+		}
+	case adjustmentTask:
 		var priority struct {
 			Level notificationLevel `json:"notify_level"`
 		}
@@ -99,7 +136,7 @@ func (s *Server) scheduledTasks(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		settings = adjustmentSettings(priority.Level)
-	} else {
+	default:
 		if d.Decode(&input) != nil || d.Decode(new(any)) != io.EOF || input.Enabled == nil {
 			respond(w, 400, map[string]string{"message": "任务设置格式无效"})
 			return
@@ -115,7 +152,7 @@ func (s *Server) scheduledTasks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.taskMu.Lock()
-	if t.ID != adjustmentTask {
+	if t.ID == snapshotTask || t.ID == importTask {
 		settings.NotifyEnabled, settings.NotifyLevel = t.NotifyEnabled, t.NotifyLevel
 		if input.NotifyEnabled != nil {
 			settings.NotifyEnabled = *input.NotifyEnabled
@@ -130,7 +167,8 @@ func (s *Server) scheduledTasks(w http.ResponseWriter, r *http.Request) {
 		respond(w, 500, map[string]string{"message": "保存失败，请检查数据目录权限"})
 		return
 	}
-	if settings.Enabled != t.Enabled || settings.Minutes != t.Minutes || settings.Username != t.Username {
+	if settings.Enabled != t.Enabled || settings.Minutes != t.Minutes ||
+		settings.Username != t.Username || settings.DailyTime != t.DailyTime {
 		t.reset(settings)
 	} else {
 		t.taskSettings = settings
@@ -177,7 +215,12 @@ func (s *Server) runTaskLoop(ctx context.Context, t *scheduledTask) {
 		s.taskMu.Unlock()
 		var tick <-chan time.Time
 		if !next.IsZero() {
-			timer.Reset(time.Until(next))
+			wait := time.Until(next)
+			if t.ID == updateTask {
+				// Recheck wall time after suspension or a clock adjustment.
+				wait = min(wait, time.Minute)
+			}
+			timer.Reset(wait)
 			tick = timer.C
 		}
 		select {
@@ -208,6 +251,7 @@ func (s *Server) runDueTask(ctx context.Context, t *scheduledTask) {
 
 	result := "刷新成功"
 	var err error
+	var restart bool
 	switch t.ID {
 	case snapshotTask:
 		err = s.refreshMaterialSnapshot(ctx, true)
@@ -216,14 +260,16 @@ func (s *Server) runDueTask(ctx context.Context, t *scheduledTask) {
 		result = "已提交"
 	case adjustmentTask:
 		result, err = s.checkAdjustmentFailures(ctx, priority)
+	case updateTask:
+		result, restart, err = s.runSoftwareUpdate(ctx)
 	}
 	if err != nil {
-		if t.ID != adjustmentTask {
+		if t.ID != adjustmentTask && t.ID != updateTask {
 			result = "执行失败"
 		}
 		if ctx.Err() == nil {
-			if t.ID == importTask {
-				log.Printf("院区产品一键导入失败：%v", err)
+			if t.ID == importTask || t.ID == updateTask {
+				log.Printf("%s失败：%v", t.Title, err)
 			} else {
 				log.Printf("%s：%s (%T)", t.Title, result, err)
 			}
@@ -231,19 +277,42 @@ func (s *Server) runDueTask(ctx context.Context, t *scheduledTask) {
 	} else if t.ID == importTask {
 		log.Print("院区产品一键导入已提交")
 	}
+	finished := time.Now()
+	if t.ID == updateTask {
+		if saveErr := saveSoftwareUpdateResult(s.Config.Server.DataDir, finished, result, err != nil); saveErr != nil {
+			log.Printf("保存软件自动更新结果失败：%v", saveErr)
+		}
+	}
 	s.taskMu.Lock()
 	t.Running = false
-	t.Last, t.Result, t.Failed = time.Now(), result, err != nil
+	t.Last, t.Result, t.Failed = finished, result, err != nil
 	if t.Enabled && t.Next.IsZero() {
-		t.Next = t.Last.Add(time.Duration(t.Minutes) * time.Minute)
+		t.Next = t.nextRun(t.Last)
 	}
-	// The adjustment monitor sends only failure events, never a polling result.
+	// The adjustment monitor handles its own notifications.
 	notify, level := t.ID != adjustmentTask && t.NotifyEnabled, t.NotifyLevel
 	s.taskMu.Unlock()
 
+	if restart {
+		s.Updater.Stop()
+	}
 	if notify && ctx.Err() == nil {
 		if err := s.sendNotification(ctx, t.Title, result, level); err != nil && ctx.Err() == nil {
 			log.Printf("定时任务 %s 的 Bark 通知发送失败：%v", t.Title, err)
 		}
+	}
+}
+
+func (s *Server) runSoftwareUpdate(ctx context.Context) (result string, restart bool, err error) {
+	status, err := s.Updater.InstallLatest(ctx)
+	switch {
+	case err != nil:
+		return err.Error(), false, err
+	case status.Installable:
+		return "已提交 " + status.Latest + " 安装，服务自动重启", true, nil
+	case status.Available:
+		return status.Message, false, errors.New(status.Message)
+	default:
+		return status.Message, false, nil
 	}
 }

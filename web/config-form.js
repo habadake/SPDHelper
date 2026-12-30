@@ -128,3 +128,52 @@ function createConfigForm(editor, changed) {
   };
   return { form, sync, valid: () => fields.every(({ input }) => input.reportValidity()) };
 }
+
+function createAutostartSettings() {
+    const section = el('section', 'config-group config-autostart');
+    const heading = el('h3', '', '开机自启动');
+    const row = el('div', 'schedule-row');
+    const status = el('span', 'schedule-note', '正在读取开机自启动状态…');
+    const toggle = el('button', 'secondary');
+    const endpoint = '/api/settings/autostart';
+    let state;
+    section.hidden = true;
+    toggle.type = 'button';
+    toggle.hidden = true;
+    status.setAttribute('role', 'status');
+    row.append(status, toggle);
+    section.append(heading, row);
+
+    function show(next) {
+        state = next;
+        toggle.hidden = !state.supported;
+        toggle.textContent = state.enabled ? '取消开机自启动' : '启用开机自启动';
+        status.textContent = state.supported
+            ? state.method + ' · ' + (state.enabled ? '已启用' : '已关闭')
+            : '当前平台未提供开机自启动';
+    }
+
+    toggle.onclick = async () => {
+        toggle.disabled = true;
+        toggle.setAttribute('aria-busy', 'true');
+        status.textContent = '正在保存开机自启动设置…';
+        try {
+            show(await api(endpoint, {method: 'PUT', body: JSON.stringify({enabled: !state.enabled})}));
+        } catch (error) {
+            status.textContent = error.message;
+        } finally {
+            toggle.disabled = false;
+            toggle.removeAttribute('aria-busy');
+        }
+    };
+    return {
+        section, async load() {
+            section.hidden = false;
+            try {
+                show(await api(endpoint));
+            } catch (error) {
+                status.textContent = error.message;
+            }
+        }
+    };
+}

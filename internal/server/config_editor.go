@@ -28,18 +28,8 @@ func (e *configEditor) serve(w http.ResponseWriter, r *http.Request) {
 		respond(w, 404, map[string]string{"message": "未指定可编辑的配置文件"})
 		return
 	}
-	remote, _, _ := net.SplitHostPort(r.RemoteAddr)
-	host := r.Host
-	if name, _, err := net.SplitHostPort(host); err == nil {
-		host = name
-	}
-	host = strings.Trim(host, "[]")
-	if !net.ParseIP(remote).IsLoopback() || !(strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()) {
+	if !localSettingsRequest(r) {
 		respond(w, 403, map[string]string{"message": "请在部署机器上通过 localhost 或本机回环地址打开 SPD Helper 后编辑配置"})
-		return
-	}
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
-		respond(w, 403, map[string]string{"message": "请从 SPD Helper 页面打开配置编辑器"})
 		return
 	}
 	if !e.requireSession(w, r) {
@@ -92,7 +82,7 @@ func (e *configEditor) serve(w http.ResponseWriter, r *http.Request) {
 	result, err := e.save(r.Context(), next, func() error {
 		path, err := filepath.EvalSymlinks(e.path)
 		if err == nil {
-			err = replaceConfigFile(path, content)
+			err = config.ReplaceFile(path, content)
 		}
 		if err != nil {
 			return fmt.Errorf("保存配置文件失败，请检查文件和目录权限")
@@ -107,22 +97,19 @@ func (e *configEditor) serve(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, result)
 }
 
-func configRevision(content []byte) string {
-	return fmt.Sprintf(`"%x"`, sha256.Sum256(content))
+func localSettingsRequest(r *http.Request) bool {
+	remote, _, _ := net.SplitHostPort(r.RemoteAddr)
+	host := r.Host
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.Trim(host, "[]")
+	site := r.Header.Get("Sec-Fetch-Site")
+	return net.ParseIP(remote).IsLoopback() &&
+		(strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()) &&
+		(site == "" || site == "same-origin")
 }
 
-func replaceConfigFile(path string, content []byte) error {
-	file, err := os.CreateTemp(filepath.Dir(path), ".spdhelper-config-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(file.Name())
-	_, writeErr := file.Write(content)
-	if err := file.Close(); err != nil {
-		return err
-	}
-	if writeErr != nil {
-		return writeErr
-	}
-	return os.Rename(file.Name(), path)
+func configRevision(content []byte) string {
+	return fmt.Sprintf(`"%x"`, sha256.Sum256(content))
 }

@@ -136,6 +136,25 @@ func TestConfigSaveReloadsRunningServer(t *testing.T) {
 	}, db)
 	defer server.Close()
 
+	startupRequest := func(remote, site, token, body string, want int) {
+		t.Helper()
+		req := httptest.NewRequest("PUT", "http://localhost:8080/api/settings/autostart", bytes.NewBufferString(body))
+		req.RemoteAddr = remote
+		req.Header.Set("Sec-Fetch-Site", site)
+		if token != "" {
+			req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		}
+		w := httptest.NewRecorder()
+		server.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("autostart PUT returned %d, want %d: %s", w.Code, want, w.Body)
+		}
+	}
+	startupRequest("192.0.2.10:12345", "same-origin", id, `{"enabled":true}`, 403)
+	startupRequest("127.0.0.1:12345", "same-site", id, `{"enabled":true}`, 403)
+	startupRequest("127.0.0.1:12345", "same-origin", "", `{"enabled":true}`, 401)
+	startupRequest("127.0.0.1:12345", "same-origin", id, `{"enabled":true,"path":"other.exe"}`, 400)
+
 	put := func(next config.Config, revision string, want int) {
 		t.Helper()
 		req := httptest.NewRequest("PUT", "http://localhost:8080/api/settings/config", bytes.NewReader(toJSON(next)))

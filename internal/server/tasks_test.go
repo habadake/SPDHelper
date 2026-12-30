@@ -17,6 +17,8 @@ import (
 	"nimaime/spdhelper/internal/materials"
 	"nimaime/spdhelper/internal/session"
 	"nimaime/spdhelper/internal/spd"
+	"nimaime/spdhelper/internal/update"
+	"nimaime/spdhelper/internal/version"
 )
 
 func TestTaskMigration(t *testing.T) {
@@ -53,6 +55,9 @@ func TestTaskMigration(t *testing.T) {
 		}
 		if tasks[importTask] != want {
 			t.Fatal(tasks)
+		}
+		if got := tasks[updateTask]; got.Enabled || got.DailyTime != "03:00" {
+			t.Fatal(got)
 		}
 		b, err := os.ReadFile(path)
 		var doc struct {
@@ -111,7 +116,7 @@ func TestScheduledTaskSettings(t *testing.T) {
 	request("POST", "/material-snapshot/run", "", 403)
 	officer.Store(true)
 	var rows []scheduledTask
-	if err := json.Unmarshal([]byte(request("GET", "", "", 200)), &rows); err != nil || len(rows) != 3 || !rows[0].Enabled || rows[1].Enabled || rows[0].Minutes != 30 || rows[1].Minutes != 30 || rows[0].NotifyEnabled || rows[0].NotifyLevel != notificationActive {
+	if err := json.Unmarshal([]byte(request("GET", "", "", 200)), &rows); err != nil || len(rows) != 4 || !rows[0].Enabled || rows[1].Enabled || rows[0].Minutes != 30 || rows[1].Minutes != 30 || rows[0].NotifyEnabled || rows[0].NotifyLevel != notificationActive {
 		t.Fatal(rows, err)
 	}
 	alert := rows[2]
@@ -127,6 +132,17 @@ func TestScheduledTaskSettings(t *testing.T) {
 	}
 	request("POST", "/material-snapshot/run", "", http.StatusConflict)
 	request("POST", "/adjustment-failure/run", "", http.StatusAccepted)
+	request("POST", "/"+updateTask+"/run", "", http.StatusConflict)
+	for _, body := range []string{
+		`{"enabled":true}`, `{"enabled":true,"daily_time":"24:00"}`,
+		`{"enabled":true,"daily_time":"3:00"}`, `{"enabled":true,"daily_time":"03:00","interval_minutes":5}`,
+	} {
+		request("PUT", "/"+updateTask, body, 400)
+	}
+	request("PUT", "/"+updateTask, `{"enabled":true,"daily_time":"04:25"}`, 200)
+	if task := s.tasks[updateTask]; !task.Enabled || task.Next.Format(dailyTimeFormat) != "04:25" || !task.Next.After(time.Now()) {
+		t.Fatal(task)
+	}
 	for _, body := range []string{
 		`{}`, `{"notify_level":"bad"}`, `{"notify_level":"active","notify_enabled":false}`,
 		`{"notify_level":"active","enabled":false}`, `{"notify_level":"active","interval_minutes":5}`,
@@ -164,9 +180,50 @@ func TestScheduledTaskSettings(t *testing.T) {
 	if s.tasks[adjustmentTask].taskSettings != adjustmentSettings(notificationCritical) {
 		t.Fatal("alert priority not persisted")
 	}
+	if task := s.tasks[updateTask]; !task.Enabled || task.DailyTime != "04:25" {
+		t.Fatal(task)
+	}
 	want := taskSettings{Enabled: true, Minutes: 8, Username: "worker", NotifyEnabled: true, NotifyLevel: notificationTimeSensitive}
 	if !s.tasks[snapshotTask].Next.IsZero() || s.tasks[snapshotTask].Minutes != 12 || s.tasks[importTask].taskSettings != want {
 		t.Fatal("settings not persisted")
+	}
+}
+
+func TestSoftwareUpdateDailyRun(t *testing.T) {
+	var calls atomic.Int64
+	latest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		fmt.Fprintf(w, `{"tag_name":"v%s"}`, version.Current)
+	}))
+	defer latest.Close()
+	var c config.Config
+	c.Server.DataDir = t.TempDir()
+	store, err := session.New(c.Server.DataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updater := &update.Manager{Endpoint: latest.URL + "/releases/latest"}
+	s := NewWithUpdater(c, store, updater).(*Server)
+	job := s.tasks[updateTask]
+	job.reset(taskSettings{Enabled: true, DailyTime: "21:35", NotifyLevel: notificationActive})
+	now := time.Date(2026, 12, 31, 21, 36, 0, 0, time.FixedZone("UTC+8", 8*60*60))
+	if next := job.nextRun(now); next.Format("2006-01-02 15:04") != "2027-01-01 21:35" || next.Location() != now.Location() {
+		t.Fatal(next)
+	}
+	ctx := context.Background()
+	s.runDueTask(ctx, job)
+	if calls.Load() != 0 {
+		t.Fatal("task ran before its scheduled time")
+	}
+	job.Next = time.Now().Add(-time.Minute)
+	s.runDueTask(ctx, job)
+	if calls.Load() != 1 || job.Result != "当前已是最新版本" || job.Failed ||
+		!job.Next.After(job.Last) || job.Next.Format(dailyTimeFormat) != "21:35" {
+		t.Fatal(job)
+	}
+	reloaded := NewWithUpdater(c, store, updater).(*Server).tasks[updateTask]
+	if reloaded.Last.Unix() != job.Last.Unix() || reloaded.Result != job.Result || reloaded.Failed {
+		t.Fatal(reloaded)
 	}
 }
 

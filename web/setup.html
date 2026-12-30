@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta content="width=device-width, initial-scale=1" name="viewport">
+    <title>首次配置 · SPD Helper</title>
+    <link href="favicon.png" rel="icon">
+    <link href="style.css" rel="stylesheet">
+    <script defer src="config-form.js"></script>
+    <script defer src="setup.js"></script>
+</head>
+<body>
+<main class="setup-page config-editor">
+    <h1>配置 SPD Helper</h1>
+    <p id="setup-message" role="status">正在读取初始配置…</p>
+    <form hidden id="setup-form" novalidate>
+        <details class="config-raw" id="setup-raw">
+            <summary>原始 JSON</summary>
+            <label for="setup-json">配置内容</label>
+            <textarea autocomplete="off" id="setup-json" spellcheck="false"></textarea>
+        </details>
+        <div class="setup-actions">
+            <p id="setup-result" role="status"></p>
+            <button id="setup-save" type="submit">保存并打开工作台</button>
+        </div>
+    </form>
+</main>
+</body>
+</html>
