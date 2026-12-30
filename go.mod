@@ -5,6 +5,7 @@ go 1.24
 require (
 	github.com/DATA-DOG/go-sqlmock v1.5.2
 	github.com/go-sql-driver/mysql v1.9.3
+	github.com/sijms/go-ora/v2 v2.9.0
 	golang.org/x/sys v0.34.0
 	modernc.org/sqlite v1.38.2
 )

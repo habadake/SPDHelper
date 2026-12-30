@@ -141,7 +141,7 @@ function renderDepartmentStaff(content) {
     const refresh = el('button', 'secondary', '刷新');
     const grid = new LayoutTable('dept-staff', [
         ['userCode', '账号', 160, true], ['ename', '姓名', 130, true],
-        ['orgName', '所属科室', 240], ['job', '职务', 150]
+        ['orgName', '所属科室', 240], ['managedDepartments', '管理科室', 320], ['job', '职务', 150]
     ], [
         ['编辑', row => editDepartmentStaff(content, url, row, '', reload), undefined, 'secondary'],
         ['重置密码', resetPassword]
@@ -196,7 +196,7 @@ function renderDepartmentStaff(content) {
             options.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
             departments.setOptions(options);
             filter();
-            grid.error.textContent = warning;
+            grid.error.textContent = warning + (data.warning || '');
         } catch (e) {
             if (e.status === 401) return showLogin(e.message);
             rows = [];

@@ -535,17 +535,6 @@ class LayoutTable {
   }
 }
 
-async function downloadTableWorkbook(response, filename) {
-    const url = URL.createObjectURL(await response.blob());
-    const link = el('a');
-    link.href = url;
-    link.download = filename;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 function createTableStamp({text, color, engraving}, direction = 'straight') {
   const stamp = el('span', 'table-stamp' + (direction === 'diagonal' ? ' table-stamp-diagonal' : ''));
   stamp.setAttribute('role', 'img');
@@ -856,8 +845,7 @@ function renderChangeDetails(content) {
         },
         async exportAll(fields) {
             const body = JSON.stringify({...applied, fields: fields.map(f => f.key)});
-            const stamp = new Date().toLocaleString('sv-SE').replace(/[-: ]/g, '');
-            await exportReportWithProgress(grid, url + '/export', body, `产品变更明细_${grid.pagination.total}条_${stamp}.xlsx`);
+            await exportReportWithProgress(grid, url + '/export', body, `产品变更明细_${grid.pagination.total}条`);
         }
     });
     form.onsubmit = e => {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -130,5 +131,30 @@ func TestDepartmentStaff(t *testing.T) {
 				t.Fatalf("writes %q, want %q", writes, tc.writes)
 			}
 		})
+	}
+}
+
+func TestManagedDepartments(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`
+ CREATE TABLE hos_operator_stock(hos_id,user_id,stock_id);
+ CREATE TABLE stoc_info(hos_id,id,dept_id);
+ CREATE TABLE sys_org(corp_id,id,ename,cname,flag);
+ INSERT INTO hos_operator_stock VALUES ('h','u',1),('h','u',2),('h','u',3),('h','u',4),('x','u',5);
+ INSERT INTO stoc_info VALUES ('h',1,1),('h',2,1),('h',3,2),('h',4,3),('x',5,4);
+ INSERT INTO sys_org VALUES ('h',1,'一科','','1'),('h',2,'','二科','1'),('h',3,'停用','','0'),('x',4,'其他医院','','1');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := []staffMember{{UserID: "u"}, {UserID: "v"}}
+	if err := loadManagedDepartments(t.Context(), db, "h", members); err != nil {
+		t.Fatal(err)
+	}
+	if members[0].ManagedDepartments != "一科、二科" || members[1].ManagedDepartments != "" {
+		t.Fatalf("%+v", members)
 	}
 }

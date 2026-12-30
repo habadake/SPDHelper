@@ -12,7 +12,7 @@ function exportConsumeTemplate() {
   }
   sheet['!ref'] = 'A1:E1001';
   XLSX.utils.book_append_sheet(book, sheet, '批量补消耗');
-  XLSX.writeFile(book, '批量补消耗模板.xlsx');
+    writeExportWorkbook(book, '批量补消耗模板');
 }
 
 function parseConsumption(sheet) {

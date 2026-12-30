@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"mime"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"testing"
 	"time"
 
@@ -95,6 +97,15 @@ func TestMaterialEndpointsRequireLiveSessionAndExportXLSX(t *testing.T) {
 	}
 	if _, e = zip.NewReader(bytes.NewReader(w.Body.Bytes()), int64(w.Body.Len())); e != nil {
 		t.Fatal("导出不是有效的 XLSX ZIP")
+	}
+	req = httptest.NewRequest("POST", "/api/table-export", bytes.NewBufferString(`{"columns":["物资ID"],"rows":[["42"]]}`))
+	req.AddCookie(&http.Cookie{Name: "spdhelper_session", Value: id})
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	mediaType, params, err := mime.ParseMediaType(w.Header().Get("Content-Disposition"))
+	if w.Code != 200 || err != nil || mediaType != "attachment" ||
+		!regexp.MustCompile(`^transit_\d{8}_\d{6}\.xlsx$`).MatchString(params["filename"]) {
+		t.Fatalf("表格导出响应错误: %d %s", w.Code, w.Header().Get("Content-Disposition"))
 	}
 	store.Delete(id)
 	req = httptest.NewRequest("GET", "/api/materials", nil)

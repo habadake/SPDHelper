@@ -32,10 +32,11 @@ var publicPaths = [...]string{
 	"/app.js",
 	"/config-form.js",
 	"/change-bills.js",
+	"/workbook-export.js",
 	"/purchase-orders.js",
 	"/pickers.js", "/logistics.js", "/secondary-stock.js", "/level-stock.js", "/level-adjust.js", "/logistics-catalog.js", "/logistics-suppliers.js",
 	"/epc.js", "/consume.js", "/consumption-summary.js", "/stock-classification.js",
-	"/soap.js", "/scheduled-tasks.js",
+	"/soap.js", "/spc-retry.js", "/scheduled-tasks.js",
 	"/xlsx.full.min.js",
 	"/zxing.min.js",
 	"/zxing_reader.wasm",
@@ -72,6 +73,7 @@ type Server struct {
 	changeMu            sync.Mutex
 	epcMu               sync.Mutex
 	consumeMu           sync.Mutex
+	spcRetryMu          sync.Mutex
 	levelAdjustMu       sync.Mutex
 	logisticsSupplierMu sync.Mutex
 	permissionMu        sync.Mutex
@@ -152,6 +154,8 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("POST /api/scheduled-tasks/{id}/run", s.scheduledTasks)
 	mux.HandleFunc("GET /api/soap/interfaces", s.soapInterfaces)
 	mux.HandleFunc("POST /api/soap/call", s.soapCall)
+	mux.HandleFunc("POST /api/spc-retry/preview", s.spcRetry)
+	mux.HandleFunc("POST /api/spc-retry/run", s.spcRetry)
 	mux.HandleFunc("POST /api/reports/consumption-summary", s.consumptionSummary)
 	mux.HandleFunc("GET /api/reports/stock-classification/suppliers", s.stockClassificationSuppliers)
 	mux.HandleFunc("POST /api/reports/stock-classification", s.stockClassification)

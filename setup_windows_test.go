@@ -74,7 +74,6 @@ func TestFirstRunSetup(t *testing.T) {
 
 	content := strings.NewReplacer(
 		`"base_url": ""`, `"base_url": "http://127.0.0.1"`,
-		`"host": ""`, `"host": "127.0.0.1"`,
 		`"listen": ":8080"`, `"listen": "127.0.0.1:0"`,
 	).Replace(setupDraft(nil))
 	var values map[string]json.RawMessage
@@ -86,6 +85,7 @@ func TestFirstRunSetup(t *testing.T) {
 		t.Fatal(err)
 	}
 	database["username"] = "readonly"
+	database["host"] = "127.0.0.1"
 	values["database"], err = json.Marshal(database)
 	if err != nil {
 		t.Fatal(err)

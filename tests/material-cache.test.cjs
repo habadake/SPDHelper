@@ -115,6 +115,10 @@ class Element{
         this.attributes.set(name, String(value));
     }
 
+    getAttribute(name) {
+        return this.attributes.get(name) ?? null;
+    }
+
     removeAttribute(name) {
         this.attributes.delete(name);
     }
@@ -149,6 +153,7 @@ function pageHarness(cached=null,suppliers=[{id:'supplier-a',name:'同名供方'
  context.MaterialData.load=async()=>cached;context.MaterialData.save=async(account,value)=>saved.push({account,value});
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/pickers.js'),'utf8'),context);
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/dept-import.js'),'utf8'),context);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/workbook-export.js'), 'utf8'), context);
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/change-bills.js'),'utf8'),context);
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/materials-page.js'),'utf8'),context);
  context.content=content;vm.runInContext('renderMaterials(content)',context);
@@ -493,8 +498,15 @@ test('financial month closes after the 10th, including year rollover',()=>{
   [new Date(2026,0,11),['2025-12-11','2026-01-10']],
   [new Date(2024,2,31),['2024-02-11','2024-03-10']]
  ])assert.deepEqual([...context.previousFinancialMonth(date)],expected);
- assert.equal(context.consumptionSummaryFilename(new Date(2026,0,2,3,4,5)),'SPD消耗汇总表_20260102_030405.xlsx');
  assert.equal(context.consumptionSummaryTotals([{qty:1.2,amount:1000.1},{qty:-0.3,amount:-0.03}]),'数量合计 0.90　总金额 1,000.07 元');
+});
+
+test('Excel exports append the Shanghai date and 24-hour time before the extension', () => {
+    const context = vm.createContext({});
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/workbook-export.js'), 'utf8'), context);
+    const midnight = new Date('2025-12-31T16:04:05Z');
+    assert.equal(context.workbookExportFilename('SPD消耗汇总表.xlsx', midnight), 'SPD消耗汇总表_20260101_000405.xlsx');
+    assert.equal(context.workbookExportFilename('库存汇总_202512', midnight), '库存汇总_202512_20260101_000405.xlsx');
 });
 
 test('consumption summary uses only requested filters, remembers lock and exports product codes in order', async () => {
@@ -606,7 +618,9 @@ test('logistics summary exports all pages in visible column order and leaves det
     assert.deepEqual(totals.slice(1).map(r => [r[0], r[3], r[8], r[1]]), [
   ['二科','001','1.2','申请人甲'],['一科','002','1.2','申请人甲'],['一科','001','1.25','申请人甲'],['一科','001','1.2','申请人甲'],['一科','001','1.2','申请人乙']]);
  await detail.onclick();
- assert.deepEqual(filenames,['后勤报表汇总.xlsx','后勤报表.xlsx']);
+    assert.equal(filenames.length, 2);
+    assert.match(filenames[0], /^后勤报表汇总_\d{8}_\d{6}\.xlsx$/);
+    assert.match(filenames[1], /^后勤报表_\d{8}_\d{6}\.xlsx$/);
  assert.equal(h.exports[1].body.rows.length,56);
  assert.equal(h.exports[1].body.rows[55][h.exports[1].body.columns.indexOf('领用人')],'申请人乙');
     assert.deepEqual(h.exports[1].body.columns.slice(0, 8), ['单号', '类型', '科室', '领用人', '金额', '产品 ID', '数量', '出入库时间']);
@@ -1008,7 +1022,7 @@ test('用户角色表固定字段，本地翻页并导出选中用户或全部�
     const tableRows = () => page.querySelectorAll('tbody')[0].children;
     assert.equal(tableRows().length, 50);
     await button('导出').onclick();
-    assert.match(downloads[0].filename, /^用户角色管理_51条_\d{14}\.xlsx$/);
+    assert.match(downloads[0].filename, /^用户角色管理_51条_\d{8}_\d{6}\.xlsx$/);
     assert.deepEqual(downloads[0].rows[0], ['序号', '用户编码', '用户名称', '科室名称', '角色一']);
     assert.deepEqual(downloads[0].rows[1], [1, '0000', '用户0', '示例科室', '是']);
     assert.equal(downloads[0].rows[2][4], '否');
@@ -1136,6 +1150,7 @@ test('科室人员管理按科室、姓名和账号组合筛选，仅确认后�
         userId: 'u' + i,
         userCode: 'test' + i,
         ename: '人员' + i,
+        managedDepartments: '一科、二科',
         orgId: i < 50 ? 'a' : i === 50 ? 'b' : 'c',
         orgName: i < 50 ? '一科' : i === 50 ? '二科' : '三科',
         job: '护士'
@@ -1167,6 +1182,7 @@ test('科室人员管理按科室、姓名和账号组合筛选，仅确认后�
     assert.equal(add.textContent, '新增');
     assert.equal(add.disabled, true);
     assert.equal(body().children.length, 50);
+    assert.ok(body().querySelectorAll('td').some(cell => cell.textContent === '一科、二科'));
     assert.equal(body().querySelectorAll('input').length, 0);
     grid.querySelectorAll('button').find(b => b.textContent === '下一页').onclick();
     assert.equal(body().children.length, 2);
@@ -1386,6 +1402,13 @@ test('二级库存默认查询SPD运营中心，清空科室后可跨页全选�
     assert.equal(sumButton.parent.children.indexOf(sumButton), inventoryButton.parent.children.indexOf(inventoryButton) + 1);
     assert.equal(exportButton.parent.children.indexOf(exportButton), sumButton.parent.children.indexOf(sumButton) + 1);
     let inventoryRequest;
+    let inventoryFilename;
+    const create = h.context.el;
+    h.context.el = (...args) => {
+        const node = create(...args);
+        if (args[0] === 'a') node.click = () => inventoryFilename = node.download;
+        return node;
+    };
     h.context.fetch = async url => {
         inventoryRequest = url;
         return {ok: true, blob: async () => ({})};
@@ -1395,8 +1418,9 @@ test('二级库存默认查询SPD运营中心，清空科室后可跨页全选�
     const [inventoryPath, inventoryParams] = inventoryRequest.split('?');
     assert.equal(inventoryPath, '/api/secondary-stock/inventory');
     assert.deepEqual(Object.fromEntries(new URLSearchParams(inventoryParams)), requests[1]);
+    assert.match(inventoryFilename, /^二级库存盘点表_\d{8}_\d{6}\.xlsx$/);
     await button('导出选中内容').onclick();
-    assert.equal(exported.filename, '二级库存管理.xlsx');
+    assert.match(exported.filename, /^二级库存管理_\d{8}_\d{6}\.xlsx$/);
     assert.equal(exported.rows.length, 53);
     assert.equal(exported.rows[0].length, 23);
     assert.deepEqual(Array.from(exported.rows[0].slice(5, 7)), ['库存科室', '库存数量']);
@@ -1411,7 +1435,7 @@ test('二级库存默认查询SPD运营中心，清空科室后可跨页全选�
     assert.equal(exported.rows[52][17], '001234567890123456789012345');
     await sumButton.onclick();
     const summaryRows = exported.rows;
-    assert.equal(exported.filename, '二级库存求和.xlsx');
+    assert.match(exported.filename, /^二级库存求和_\d{8}_\d{6}\.xlsx$/);
     assert.equal(summaryRows.length, 52);
     for (const label of ['批号', '高值唯一码', '生产日期', '有效期', '入库时间']) {
         assert.equal(summaryRows[0].includes(label), false);
@@ -1430,6 +1454,9 @@ test('二级库存默认查询SPD运营中心，清空科室后可跨页全选�
     button('清空选择').onclick();
     await sumButton.onclick();
     assert.equal(summaryValue(exported.rows, '库存数量'), 0.3);
+    await button('导出').onclick();
+    assert.match(exported.filename, /^二级库存管理_\d{8}_\d{6}\.xlsx$/);
+    assert.equal(exported.rows.length, 53);
     button('首页').onclick();
     button('价格').onclick();
     assert.equal(body().children[0].children[2].textContent, '2');
@@ -1796,4 +1823,62 @@ test('配置中的开机自启动可独立启用和关闭', async () => {
     await toggle.onclick();
     assert.equal(toggle.textContent, '启用开机自启动');
     assert.deepEqual(operations, [true, false]);
+});
+
+test('SPC 导入识别 Excel 物资 ID 并逐行显示两个接口结果', async () => {
+    const h = pageHarness();
+    const content = new Element('section');
+    const {context} = h;
+    const ids = ['2', 'h00a2|hosGood-3', '999'];
+    const rows = [
+        {id: ids[0], hisCode: '000012', spc101: '待执行', spc102: '待执行'},
+        {id: ids[1], spc101: '待执行', spc102: '缺少 HIS 编码'},
+        {id: ids[2], spc101: '未找到物资', spc102: '未找到物资'}
+    ];
+    context.XLSX = xlsx;
+    context.TextDecoderStream = TextDecoderStream;
+    context.confirm = () => true;
+    context.renderTabs = () => {
+    };
+    context.api = async (url, options) => {
+        assert.equal(url, '/api/spc-retry/preview');
+        assert.deepEqual(JSON.parse(options.body), {ids});
+        return rows;
+    };
+    context.fetch = async (url, options) => {
+        assert.equal(url, '/api/spc-retry/run');
+        assert.deepEqual(JSON.parse(options.body), {ids: ids.slice(0, 2)});
+        assert.equal(content.getAttribute('aria-busy'), 'true');
+        const results = [
+            {...rows[0], spc101: '成功', spc102: '失败 · -1 编码无效'},
+            {...rows[1], spc101: '成功'}
+        ];
+        const ndjson = results.map(row => JSON.stringify(row) + '\n').join('');
+        return new Response(new ReadableStream({
+            start(controller) {
+                const bytes = new TextEncoder().encode(ndjson);
+                controller.enqueue(bytes.slice(0, 23));
+                controller.enqueue(bytes.slice(23));
+                controller.close();
+            }
+        }));
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/spc-retry.js'), 'utf8'), context);
+    context.renderSPCRetry(content);
+    const [file] = content.querySelectorAll('input').filter(input => input.type === 'file');
+    const run = content.querySelectorAll('button').find(button => button.textContent === '执行');
+    file.files = [{
+        arrayBuffer: async () => matchWorkbook('xlsx', [
+            ['耗材导出清单'], ['备注', '物资ID'], ['', 2], ['', 'h00a2|hosGood-3'], ['', '999']
+        ])
+    }];
+    await file.onchange();
+    assert.equal(run.disabled, false);
+    await run.onclick();
+    assert.equal(run.disabled, true);
+    assert.equal(rows[0].spc101, '成功');
+    assert.equal(rows[0].spc102, '失败 · -1 编码无效');
+    assert.equal(rows[1].spc102, '缺少 HIS 编码');
+    assert.equal(rows[2].spc101, '未找到物资');
+    assert.equal(content.getAttribute('aria-busy'), null);
 });
