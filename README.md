@@ -1,7 +1,10 @@
 # SPD 辅助工作平台
 
-SPD Helper 是连接原版 SPD 的 Go Web 应用，提供日常物资维护、采购查询、高值追溯和报表导出。前端 HTML、CSS 和 JavaScript
-随可执行文件发布，运行时无需 Node.js。查询类功能使用 MySQL 只读账号，业务提交通过对应的 SPD 接口完成。
+Copyright (C) 2026 lyl2016
+
+本项目采用 GNU GPL 第 3 版许可，详见 [LICENSE](LICENSE)。第三方组件按其各自的许可证授权，详见相应的许可证文件。
+
+独立的 Go 前后端服务，使用内嵌 HTML/CSS/JavaScript，无 Node.js 运行依赖。数据库使用 go-sql-driver/mysql；XLSX 导出使用标准库生成。原 SPD 系统保持独立，后续功能通过服务端逐项接入。
 
 ## 快速启动
 
