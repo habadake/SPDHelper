@@ -91,6 +91,7 @@ type Status struct {
 	Available   bool   `json:"available"`
 	Installable bool   `json:"installable"`
 	Notes       string `json:"notes,omitempty"`
+	DownloadURL string `json:"download_url,omitempty"`
 	Message     string `json:"message,omitempty"`
 }
 
@@ -161,6 +162,9 @@ func (m *Manager) latest(ctx context.Context) (Status, asset, error) {
 				break
 			}
 			status.Installable = m.Stop != nil && deployedExecutable()
+			if repo, ok := strings.CutPrefix(m.Endpoint, "https://api.github.com/repos/"); ok {
+				status.DownloadURL = "https://github.com/" + strings.TrimSuffix(repo, "/releases/latest") + "/releases/download/" + r.Tag + "/" + a.Name
+			}
 			if !status.Installable {
 				status.Message = "请使用正式编译的可执行文件运行服务后更新"
 			}
@@ -189,6 +193,15 @@ func deployedExecutable() bool {
 
 // Install rechecks the release before downloading; the client cannot supply a URL.
 func (m *Manager) Install(ctx context.Context, expected string) error {
+	return m.install(ctx, expected, nil)
+}
+
+// InstallUpload validates the upload against fresh GitHub Release metadata.
+func (m *Manager) InstallUpload(ctx context.Context, expected string, body io.Reader) error {
+	return m.install(ctx, expected, body)
+}
+
+func (m *Manager) install(ctx context.Context, expected string, upload io.Reader) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.started {
@@ -201,7 +214,7 @@ func (m *Manager) Install(ctx context.Context, expected string) error {
 	if !status.Installable || status.Latest != expected {
 		return fmt.Errorf("可用版本已变化或无法安装，请重新检查更新")
 	}
-	return m.stage(ctx, status, a)
+	return m.stage(ctx, status, a, upload)
 }
 
 // InstallLatest checks and stages an available release under the same lock as a manual install.
@@ -216,10 +229,10 @@ func (m *Manager) InstallLatest(ctx context.Context) (Status, error) {
 	if err != nil || !status.Installable {
 		return status, err
 	}
-	return status, m.stage(ctx, status, a)
+	return status, m.stage(ctx, status, a, nil)
 }
 
-func (m *Manager) stage(ctx context.Context, status Status, a asset) error {
+func (m *Manager) stage(ctx context.Context, status Status, a asset, upload io.Reader) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -235,7 +248,12 @@ func (m *Manager) stage(ctx context.Context, status Status, a asset) error {
 		}
 	}()
 	candidate := filepath.Join(dir, a.Name)
-	if err := m.download(ctx, a, candidate); err != nil {
+	if upload == nil {
+		err = m.download(ctx, a, candidate)
+	} else {
+		err = writeVerifiedAsset(upload, a, candidate)
+	}
+	if err != nil {
 		return err
 	}
 	pipe, err := launchWorker(exe, dir, candidate, status.Latest)
@@ -263,12 +281,16 @@ func (m *Manager) download(ctx context.Context, a asset, path string) error {
 	if resp.StatusCode != 200 {
 		return fmt.Errorf("下载失败 HTTP %d", resp.StatusCode)
 	}
+	return writeVerifiedAsset(resp.Body, a, path)
+}
+
+func writeVerifiedAsset(body io.Reader, a asset, path string) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0755)
 	if err != nil {
 		return err
 	}
 	hash := sha256.New()
-	n, copyErr := io.Copy(io.MultiWriter(f, hash), io.LimitReader(resp.Body, a.Size+1))
+	n, copyErr := io.Copy(io.MultiWriter(f, hash), io.LimitReader(body, a.Size+1))
 	closeErr := f.Close()
 	if copyErr != nil {
 		return copyErr
@@ -277,7 +299,7 @@ func (m *Manager) download(ctx context.Context, a asset, path string) error {
 		return closeErr
 	}
 	if n != a.Size || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), a.Digest[7:]) {
-		return fmt.Errorf("下载文件大小或 SHA256 校验失败")
+		return fmt.Errorf("安装包大小或 SHA256 与 GitHub Release 不匹配")
 	}
 	return nil
 }

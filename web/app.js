@@ -578,11 +578,20 @@ $('check-update').addEventListener('click', async () => {
   notes.hidden = true;
   const close = el('button', 'secondary', '关闭');
   const install = el('button', '', '更新并重启');
+    const download = el('a', '', '从 GitHub 下载到本地');
+    download.target = '_blank';
+    download.rel = 'noopener noreferrer';
+    download.hidden = true;
+    const upload = el('button', 'secondary', '上传安装包并重启');
+    upload.hidden = true;
+    const filePicker = el('input');
+    filePicker.type = 'file';
+    filePicker.hidden = true;
   install.hidden = true;
   let busy = false;
   header.append(el('h2', '', '软件更新'));
-  body.append(status, notes);
-  footer.append(close, install);
+    body.append(status, download, notes, filePicker);
+    footer.append(close, upload, install);
   dialog.append(header, body, footer);
   document.body.append(dialog);
   close.onclick = () => dialog.close();
@@ -597,14 +606,35 @@ $('check-update').addEventListener('click', async () => {
       notes.hidden = false;
     }
     install.hidden = !info.installable;
-    install.onclick = async () => {
+      if (info.download_url) {
+          download.href = info.download_url;
+          download.hidden = false;
+          upload.hidden = !info.installable;
+      }
+      install.onclick = () => runInstall();
+      upload.onclick = () => filePicker.click();
+      filePicker.onchange = () => {
+          const file = filePicker.files[0];
+          filePicker.value = '';
+          if (file) runInstall(file);
+      };
+
+      async function runInstall(file) {
+          if (busy) return;
       if (!confirm('更新将重启 SPD Helper 服务，请确认所有业务操作已完成。是否继续？')) return;
       busy = true;
-      close.disabled = install.disabled = true;
-      install.setAttribute('aria-busy', 'true');
-      status.textContent = '正在下载安装包并校验，请勿关闭页面…';
+          close.disabled = install.disabled = upload.disabled = true;
+          const action = file ? upload : install;
+          action.setAttribute('aria-busy', 'true');
+          status.textContent = file ? '正在上传安装包并校验 SHA256，请勿关闭页面…' : '正在下载安装包并校验，请勿关闭页面…';
       try {
-        await api('/api/update/install', { method: 'POST', body: JSON.stringify({ version: info.latest }) });
+          if (file) {
+              await api(`/api/update/upload?version=${encodeURIComponent(info.latest)}`, {
+                  method: 'POST', body: file, headers: {'Content-Type': 'application/octet-stream'}, timeoutMs: 910000,
+              });
+          } else {
+              await api('/api/update/install', {method: 'POST', body: JSON.stringify({version: info.latest})});
+          }
         status.textContent = '正在重启服务，请稍候…';
         const deadline = Date.now() + 90000;
         while (Date.now() < deadline) {
@@ -622,10 +652,10 @@ $('check-update').addEventListener('click', async () => {
         status.textContent = e.message;
       } finally {
         busy = false;
-        close.disabled = install.disabled = false;
-        install.removeAttribute('aria-busy');
+          close.disabled = install.disabled = upload.disabled = false;
+          action.removeAttribute('aria-busy');
       }
-    };
+      }
   } catch (e) {
     status.textContent = e.message;
   }

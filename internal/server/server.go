@@ -227,6 +227,7 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("GET /api/version", s.versionInfo)
 	mux.HandleFunc("GET /api/update/check", s.checkUpdate)
 	mux.HandleFunc("POST /api/update/install", s.installUpdate)
+	mux.HandleFunc("POST /api/update/upload", s.uploadUpdate)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		if intranetRequest(r) {

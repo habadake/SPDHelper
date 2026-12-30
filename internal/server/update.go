@@ -38,6 +38,30 @@ func (s *Server) installUpdate(w http.ResponseWriter, r *http.Request) {
 		respond(w, 409, map[string]string{"message": err.Error()})
 		return
 	}
+	s.restartAfterUpdate(w)
+}
+
+func (s *Server) uploadUpdate(w http.ResponseWriter, r *http.Request) {
+	if !s.requireInformationOfficer(w, r) {
+		return
+	}
+	version := r.URL.Query().Get("version")
+	if version == "" || r.Header.Get("Content-Type") != "application/octet-stream" {
+		respond(w, 400, map[string]string{"message": "请提供更新版本和安装包"})
+		return
+	}
+	controller := http.NewResponseController(w)
+	deadline := time.Now().Add(15 * time.Minute)
+	_ = controller.SetReadDeadline(deadline)
+	_ = controller.SetWriteDeadline(deadline.Add(10 * time.Second))
+	if err := s.Updater.InstallUpload(r.Context(), version, r.Body); err != nil {
+		respond(w, 409, map[string]string{"message": err.Error()})
+		return
+	}
+	s.restartAfterUpdate(w)
+}
+
+func (s *Server) restartAfterUpdate(w http.ResponseWriter) {
 	respond(w, 202, map[string]string{"message": "安装包已校验，服务即将重启"})
 	_ = http.NewResponseController(w).Flush()
 	s.Updater.Stop()

@@ -1,6 +1,7 @@
 package update
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -35,6 +36,27 @@ func TestRepositoryAndVersion(t *testing.T) {
 	}
 	if !newer(fmt.Sprintf("v%d.%d.%d", current[0], current[1], current[2]+1)) {
 		t.Fatal("patch update not detected")
+	}
+}
+
+func TestWriteVerifiedAsset(t *testing.T) {
+	data := []byte("release")
+	a := asset{Size: int64(len(data)), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data))}
+	for _, tc := range []struct {
+		name  string
+		body  []byte
+		valid bool
+	}{
+		{"matches", data, true},
+		{"wrong digest", []byte("changed"), false},
+		{"too short", data[:len(data)-1], false},
+		{"too long", append(bytes.Clone(data), 0), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := writeVerifiedAsset(bytes.NewReader(tc.body), a, filepath.Join(t.TempDir(), "upload")); (err == nil) != tc.valid {
+				t.Fatalf("validation error = %v, want valid = %t", err, tc.valid)
+			}
+		})
 	}
 }
 
