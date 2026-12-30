@@ -29,6 +29,14 @@ const configGroups = [
     ['export_timeout_seconds', '快照与导出超时（秒）', 'number', '全量快照和数据库导出查询的等待时间。留空使用 120 秒。', 120, 1, 600],
     ['max_export_rows', '单次导出行数上限', 'number', '超过上限时需缩小筛选范围。留空使用 50000 行。', 50000, 1, 200000]
   ]],
+    ['his_oracle', 'HIS Oracle 数据库', [
+        ['host', '数据库主机', 'text', 'SPC 接口重推使用的 HIS 数据库地址。'],
+        ['port', '数据库端口', 'number', 'Oracle 监听端口。', 1521, 1, 65535],
+        ['service_name', '服务名', 'text', 'Oracle 监听器注册的服务名。'],
+        ['username', '数据库用户名', 'text', '使用具备 SPC101 和 SPC102 存储过程执行权限的账号。'],
+        ['password', '数据库密码', 'password', '对应 HIS Oracle 数据库账号的密码。'],
+        ['timeout_seconds', '调用超时（秒）', 'number', '单次连接或存储过程调用的等待时间。', 30, 1, 120]
+    ]],
   ['soap', 'SPD / HRP 接口', [
     ['spd_wsdl_url', 'SPD WSDL 地址', 'url', '高值库存校验、低值库存校验和高值计费使用的服务定义地址。留空使用附件地址。', 'http://10.10.1.143:8099/spd/service/ws?wsdl'],
     ['hrp_url', 'HRP SOAP 地址', 'url', '资料、结算和发票接口共用的服务地址。留空使用附件地址。', 'http://10.10.1.143:8098/settle/service/ws']

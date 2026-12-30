@@ -81,7 +81,7 @@ go build -o bin/spdhelper.exe .
 | 基础工具 | [RFID 与二维码](docs/system/rfid-qr.md)         | 菜单入口待开发。                                                           |
 | 权限管理 | [用户角色管理](docs/system/user-roles.md)       | 按科室查询用户，批量分配或回收角色。                                       |
 | 权限管理 | [角色权限分配](docs/system/role-permissions.md) | 维护角色及其菜单和功能权限。                                               |
-| 接口协同 | [SPC 接口重推](docs/system/spc-retry.md)        | 菜单入口待开发。                                                           |
+| 接口协同 | [SPC 接口重推](docs/system/spc-retry.md)        | 导入物资 ID，通过 HIS Oracle 批量重推 SPC101 和 SPC102。                   |
 | 接口协同 | [HIS 价表维护](docs/system/his-price-list.md)   | 菜单入口待开发。                                                           |
 | 接口协同 | [SPD / HRP 接口](docs/system/spd-hrp-soap.md)   | 查看接口说明与字段映射，使用配置的地址发起 SPD 和 HRP SOAP 调用。          |
 

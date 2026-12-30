@@ -35,6 +35,14 @@
                      "export_timeout_seconds":  120,
                      "max_export_rows":  50000
                  },
+  "his_oracle": {
+    "host": "",
+    "port": 1521,
+    "service_name": "",
+    "username": "",
+    "password": "",
+    "timeout_seconds": 30
+  },
     "soap": {
         "spd_wsdl_url": "http://10.10.1.143:8099/spd/service/ws?wsdl",
         "hrp_url": "http://10.10.1.143:8098/settle/service/ws"

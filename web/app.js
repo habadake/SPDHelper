@@ -29,7 +29,7 @@ const modules = [
             items: [['user-roles', '用户角色管理', '按科室查询用户并批量分配或回收角色'], ['role-permissions', '角色权限分配', '维护角色及其菜单与功能权限']]
         }, {
             name: '接口协同',
-            items: [['spc', 'SPC 接口重推', 'SPC101 / SPC102 及价表启停'], ['his', 'HIS 价表维护', '价表启停、调价及高值标识维护'], ['soap', 'SPD / HRP 接口', '查询与调用 SPD 和 HRP 接口']]
+            items: [['spc', 'SPC 接口重推', 'SPC101 / SPC102 批量重推'], ['his', 'HIS 价表维护', '价表启停、调价及高值标识维护'], ['soap', 'SPD / HRP 接口', '查询与调用 SPD 和 HRP 接口']]
         }]
     }
 ];
@@ -83,7 +83,7 @@ function openPage(moduleIndex, itemId = modules[moduleIndex].groups[0].items[0][
   render();
 }
 function closePage(itemId) {
-  if (itemId === overviewId) return;
+    if (itemId === overviewId || openTabs.get(itemId)?.panel.getAttribute('aria-busy') === 'true') return;
   const tabs = [...openTabs.values()];
   const index = tabs.findIndex(tab => tab.item[0] === itemId);
   if (index === -1) return;
@@ -201,6 +201,7 @@ function renderTabs() {
     close.type = 'button';
     close.title = '关闭 ' + item[1];
     close.setAttribute('aria-label', close.title);
+      close.disabled = page.panel.getAttribute('aria-busy') === 'true';
     close.onclick = () => closePage(item[0]);
     tab.append(star, close);
   }
@@ -411,6 +412,7 @@ function renderPage(content, selected) {
     frame.src = '/' + selected[0];
     content.append(frame);
   } else if (selected[0] === 'soap') renderSOAP(content);
+  else if (selected[0] === 'spc') renderSPCRetry(content);
   else if (selected[0] === 'logistics') renderLogistics(content);
   else if (selected[0] === 'stock-classification') renderStockClassification(content);
   else if (selected[0] === 'summary') renderConsumptionSummary(content);

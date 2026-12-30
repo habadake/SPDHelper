@@ -115,6 +115,10 @@ class Element{
         this.attributes.set(name, String(value));
     }
 
+    getAttribute(name) {
+        return this.attributes.get(name) ?? null;
+    }
+
     removeAttribute(name) {
         this.attributes.delete(name);
     }
@@ -1819,4 +1823,62 @@ test('配置中的开机自启动可独立启用和关闭', async () => {
     await toggle.onclick();
     assert.equal(toggle.textContent, '启用开机自启动');
     assert.deepEqual(operations, [true, false]);
+});
+
+test('SPC 导入识别 Excel 物资 ID 并逐行显示两个接口结果', async () => {
+    const h = pageHarness();
+    const content = new Element('section');
+    const {context} = h;
+    const ids = ['2', 'h00a2|hosGood-3', '999'];
+    const rows = [
+        {id: ids[0], hisCode: '000012', spc101: '待执行', spc102: '待执行'},
+        {id: ids[1], spc101: '待执行', spc102: '缺少 HIS 编码'},
+        {id: ids[2], spc101: '未找到物资', spc102: '未找到物资'}
+    ];
+    context.XLSX = xlsx;
+    context.TextDecoderStream = TextDecoderStream;
+    context.confirm = () => true;
+    context.renderTabs = () => {
+    };
+    context.api = async (url, options) => {
+        assert.equal(url, '/api/spc-retry/preview');
+        assert.deepEqual(JSON.parse(options.body), {ids});
+        return rows;
+    };
+    context.fetch = async (url, options) => {
+        assert.equal(url, '/api/spc-retry/run');
+        assert.deepEqual(JSON.parse(options.body), {ids: ids.slice(0, 2)});
+        assert.equal(content.getAttribute('aria-busy'), 'true');
+        const results = [
+            {...rows[0], spc101: '成功', spc102: '失败 · -1 编码无效'},
+            {...rows[1], spc101: '成功'}
+        ];
+        const ndjson = results.map(row => JSON.stringify(row) + '\n').join('');
+        return new Response(new ReadableStream({
+            start(controller) {
+                const bytes = new TextEncoder().encode(ndjson);
+                controller.enqueue(bytes.slice(0, 23));
+                controller.enqueue(bytes.slice(23));
+                controller.close();
+            }
+        }));
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/spc-retry.js'), 'utf8'), context);
+    context.renderSPCRetry(content);
+    const [file] = content.querySelectorAll('input').filter(input => input.type === 'file');
+    const run = content.querySelectorAll('button').find(button => button.textContent === '执行');
+    file.files = [{
+        arrayBuffer: async () => matchWorkbook('xlsx', [
+            ['耗材导出清单'], ['备注', '物资ID'], ['', 2], ['', 'h00a2|hosGood-3'], ['', '999']
+        ])
+    }];
+    await file.onchange();
+    assert.equal(run.disabled, false);
+    await run.onclick();
+    assert.equal(run.disabled, true);
+    assert.equal(rows[0].spc101, '成功');
+    assert.equal(rows[0].spc102, '失败 · -1 编码无效');
+    assert.equal(rows[1].spc102, '缺少 HIS 编码');
+    assert.equal(rows[2].spc101, '未找到物资');
+    assert.equal(content.getAttribute('aria-busy'), null);
 });

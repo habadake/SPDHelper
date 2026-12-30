@@ -21,6 +21,7 @@ type Config struct {
 	BarkURL             string          `json:"bark_url"`
 	BarkIconURL         string          `json:"bark_icon_url"`
 	SupplierAccount     SupplierAccount `json:"supplier_account"`
+	HISOracle           HISOracle       `json:"his_oracle"`
 	SOAP                struct {
 		SPDWSDLURL string `json:"spd_wsdl_url"`
 		HRPURL     string `json:"hrp_url"`
@@ -61,6 +62,15 @@ type Config struct {
 	} `json:"test_account"`
 }
 
+type HISOracle struct {
+	Host           string `json:"host"`
+	Port           int    `json:"port"`
+	ServiceName    string `json:"service_name"`
+	Username       string `json:"username"`
+	Password       string `json:"password"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+}
+
 func Load(path string) (Config, error) {
 	b, e := os.ReadFile(path)
 	if e != nil {
@@ -98,6 +108,24 @@ func Parse(path string, b []byte) (Config, error) {
 	c.SupplierAccount.Username = strings.TrimSpace(c.SupplierAccount.Username)
 	if (c.SupplierAccount.Username == "") != (c.SupplierAccount.Password == "") {
 		return c, fmt.Errorf("supplier_account 的 username 与 password 需同时配置或同时留空")
+	}
+	his := &c.HISOracle
+	his.Host = strings.TrimSpace(his.Host)
+	his.ServiceName = strings.TrimSpace(his.ServiceName)
+	his.Username = strings.TrimSpace(his.Username)
+	if his.Port == 0 {
+		his.Port = 1521
+	}
+	if his.TimeoutSeconds == 0 {
+		his.TimeoutSeconds = 30
+	}
+	if his.Port < 1 || his.Port > 65535 || his.TimeoutSeconds < 1 || his.TimeoutSeconds > 120 {
+		return c, fmt.Errorf("his_oracle 的端口或超时配置无效")
+	}
+	if his.Host != "" || his.ServiceName != "" || his.Username != "" || his.Password != "" {
+		if his.Host == "" || his.ServiceName == "" || his.Username == "" || his.Password == "" {
+			return c, fmt.Errorf("his_oracle 的主机、服务名、用户名和密码需同时配置")
+		}
 	}
 	u, e := url.Parse(c.SPD.BaseURL)
 	if e != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {

@@ -52,7 +52,7 @@
 - [RFID 与二维码](system/rfid-qr.md)（待开发）
 - [用户角色管理](system/user-roles.md)
 - [角色权限分配](system/role-permissions.md)
-- [SPC 接口重推](system/spc-retry.md)（待开发）
+- [SPC 接口重推](system/spc-retry.md)
 - [HIS 价表维护](system/his-price-list.md)（待开发）
 - [SPD / HRP 接口](system/spd-hrp-soap.md)
 
