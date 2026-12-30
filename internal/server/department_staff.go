@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -9,17 +10,19 @@ import (
 	"net/url"
 	"strings"
 
+	"nimaime/spdhelper/internal/materials"
 	"nimaime/spdhelper/internal/spd"
 )
 
 type staffMember struct {
-	UserID  string `json:"userId"`
-	Code    string `json:"userCode"`
-	Name    string `json:"ename"`
-	OrgID   string `json:"orgId"`
-	OrgName string `json:"orgName"`
-	Job     string `json:"job"`
-	source  json.RawMessage
+	UserID             string `json:"userId"`
+	Code               string `json:"userCode"`
+	Name               string `json:"ename"`
+	OrgID              string `json:"orgId"`
+	OrgName            string `json:"orgName"`
+	Job                string `json:"job"`
+	ManagedDepartments string `json:"managedDepartments"`
+	source             json.RawMessage
 }
 
 type staffTarget struct {
@@ -90,6 +93,38 @@ func (s *Server) staffList(ctx context.Context, login *spd.Session, orgID *strin
 	}
 }
 
+// staffStorehouseMgr binds users to warehouses. Several warehouses can
+// belong to one department. Only enrich members returned by staffMgr.
+func loadManagedDepartments(ctx context.Context, db *sql.DB, corpID string, members []staffMember) error {
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT b.user_id, COALESCE(NULLIF(o.ename,''), o.cname, '') AS dept_name
+ FROM hos_operator_stock b
+ JOIN stoc_info s ON s.id=b.stock_id AND s.hos_id=b.hos_id
+ JOIN sys_org o ON o.id=s.dept_id AND o.corp_id=b.hos_id
+ WHERE b.hos_id=? AND o.flag='1'
+ ORDER BY b.user_id, dept_name`, corpID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	names := make(map[string][]string)
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return err
+		}
+		if name != "" {
+			names[id] = append(names[id], name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i, m := range members {
+		members[i].ManagedDepartments = strings.Join(names[m.UserID], "、")
+	}
+	return nil
+}
+
 func (s *Server) departmentStaff(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	login := s.validatedSession(w, r)
@@ -156,7 +191,12 @@ func (s *Server) departmentStaff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !reset {
-		respond(w, 200, map[string]any{"rows": rows, "canAdd": crossDepartment})
+		result := map[string]any{"rows": rows, "canAdd": crossDepartment}
+		service, ok := s.Materials.(*materials.Service)
+		if len(rows) > 0 && (!ok || service.DB == nil || loadManagedDepartments(ctx, service.DB, profile.Data.CorpID, rows) != nil) {
+			result["warning"] = "管理科室加载失败，请刷新重试。"
+		}
+		respond(w, 200, result)
 		return
 	}
 	// Recheck the account against the current upstream list before either write.

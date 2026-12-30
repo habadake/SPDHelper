@@ -1146,6 +1146,7 @@ test('科室人员管理按科室、姓名和账号组合筛选，仅确认后�
         userId: 'u' + i,
         userCode: 'test' + i,
         ename: '人员' + i,
+        managedDepartments: '一科、二科',
         orgId: i < 50 ? 'a' : i === 50 ? 'b' : 'c',
         orgName: i < 50 ? '一科' : i === 50 ? '二科' : '三科',
         job: '护士'
@@ -1177,6 +1178,7 @@ test('科室人员管理按科室、姓名和账号组合筛选，仅确认后�
     assert.equal(add.textContent, '新增');
     assert.equal(add.disabled, true);
     assert.equal(body().children.length, 50);
+    assert.ok(body().querySelectorAll('td').some(cell => cell.textContent === '一科、二科'));
     assert.equal(body().querySelectorAll('input').length, 0);
     grid.querySelectorAll('button').find(b => b.textContent === '下一页').onclick();
     assert.equal(body().children.length, 2);
