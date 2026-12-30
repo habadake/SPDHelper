@@ -1581,6 +1581,12 @@ test('定时任务自动保存，连续编辑按顺序提交，各项任务独�
                 notify_enabled: true,
                 notify_level: 'active',
                 next_run: new Date()
+            },
+            {
+                id: 'software-update',
+                title: '软件自动更新',
+                enabled: false,
+                daily_time: '03:00'
             }
         ];
         const settings = JSON.parse(options.body);
@@ -1589,15 +1595,15 @@ test('定时任务自动保存，连续编辑按顺序提交，各项任务独�
             await new Promise(resolve => finishSnapshot = resolve);
         }
         if (failSnapshot && url.endsWith('/material-snapshot')) throw new Error('保存失败');
-        return {...settings, next_run: new Date()};
+        return {...settings, next_run: '2027-01-01T04:20:00+08:00'};
     };
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/scheduled-tasks.js'), 'utf8'), h.context);
     h.context.renderScheduledTasks(page);
     await settle();
     const [refresh] = page.querySelectorAll('button');
-    const [snapshot, branch, alert] = page.querySelectorAll('form');
+    const [snapshot, branch, alert, software] = page.querySelectorAll('form');
     assert.equal(refresh.parent.querySelectorAll('button').length, 1);
-    assert.equal(page.querySelectorAll('button').length, 4);
+    assert.equal(page.querySelectorAll('button').length, 5);
     const [runSnapshot, runBranch, runAlert] = [snapshot, branch, alert].map(card => {
         const [run] = card.querySelectorAll('button');
         assert.equal(run.textContent, '立即执行');
@@ -1750,4 +1756,44 @@ test('定时任务自动保存，连续编辑按顺序提交，各项任务独�
     ]);
     assert.equal(runBranch.disabled, false);
     assert.equal(message.textContent, '已提交');
+
+    const [daily, updateEnabled] = software.querySelectorAll('input');
+    assert.equal(daily.type, 'time');
+    assert.equal(daily.parent.textContent, '每日执行时间');
+    assert.match(software.querySelectorAll('p')[0].textContent, /每天在所选时间/);
+    assert.equal(daily.value, '03:00');
+    assert.equal(software.querySelectorAll('select').length, 0);
+    daily.value = '04:20';
+    daily.validity = {valid: true};
+    await daily.onchange();
+    updateEnabled.checked = true;
+    await updateEnabled.onchange();
+    assert.deepEqual(writes.slice(-2), [
+        ['/api/scheduled-tasks/software-update', 'PUT', {enabled: false, daily_time: '04:20'}],
+        ['/api/scheduled-tasks/software-update', 'PUT', {enabled: true, daily_time: '04:20'}]
+    ]);
+    assert.ok(software.querySelectorAll('span').some(node => node.textContent.includes('2027-01-01 04:20:00')));
+});
+
+test('配置中的开机自启动可独立启用和关闭', async () => {
+    const h = pageHarness(), operations = [];
+    await settle();
+    h.context.api = async (url, options) => {
+        assert.equal(url, '/api/settings/autostart');
+        if (!options) return {supported: true, enabled: false, method: 'Windows 计划任务'};
+        assert.equal(options.method, 'PUT');
+        const {enabled} = JSON.parse(options.body);
+        operations.push(enabled);
+        return {supported: true, enabled, method: 'Windows 计划任务'};
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/config-form.js'), 'utf8'), h.context);
+    const startup = h.context.createAutostartSettings();
+    await startup.load();
+    const [toggle] = startup.section.querySelectorAll('button');
+    assert.equal(toggle.textContent, '启用开机自启动');
+    await toggle.onclick();
+    assert.equal(toggle.textContent, '取消开机自启动');
+    await toggle.onclick();
+    assert.equal(toggle.textContent, '启用开机自启动');
+    assert.deepEqual(operations, [true, false]);
 });

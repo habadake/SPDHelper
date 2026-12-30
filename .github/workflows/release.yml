@@ -63,6 +63,7 @@ jobs:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           mkdir -p dist
+          go generate .
           GOOS=windows go build -trimpath -o dist/spdhelper-windows-amd64.exe .
           GOOS=linux go build -trimpath -o dist/spdhelper-linux-amd64 .
           test "$(dist/spdhelper-linux-amd64 -version)" = "V${TAG#v}"

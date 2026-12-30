@@ -1,5 +1,7 @@
 package main
 
+//go:generate go run github.com/tc-hib/go-winres@v0.3.3 simply --icon web/favicon.png --manifest none --arch amd64,arm64,386
+
 import (
 	"context"
 	"errors"
@@ -8,13 +10,15 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 
-	"nimaime/spdhelper/internal/config"
+	"nimaime/spdhelper/internal/autostart"
 	"nimaime/spdhelper/internal/materials"
 	"nimaime/spdhelper/internal/server"
 	"nimaime/spdhelper/internal/session"
@@ -28,6 +32,7 @@ func main() {
 	}
 	showVersion := flag.Bool("version", false, "显示版本号")
 	path := flag.String("config", "config.json", "配置文件路径")
+	startup := flag.String("autostart", "", "管理开机自启动 (status、enable、disable)")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("V" + version.Current)
@@ -37,8 +42,28 @@ func main() {
 	if e != nil {
 		log.Fatalf("无法解析配置文件路径: %v", e)
 	}
-	c, e := config.Load(configPath)
+	if *startup != "" {
+		status, err := autostart.Manage(context.Background(), configPath, *startup)
+		if err != nil {
+			log.Fatal(err)
+		}
+		switch {
+		case !status.Supported:
+			fmt.Println("当前平台未提供开机自启动")
+		case status.Enabled:
+			fmt.Printf("%s：已启用\n", status.Method)
+		default:
+			fmt.Printf("%s：已关闭\n", status.Method)
+		}
+		return
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	c, listener, e := loadStartupConfig(ctx, configPath)
 	if e != nil {
+		if errors.Is(e, context.Canceled) {
+			return
+		}
 		log.Fatalf("读取配置失败: %v", e)
 	}
 	store, e := session.New(c.Server.DataDir)
@@ -50,14 +75,16 @@ func main() {
 	if e != nil {
 		log.Fatal("初始化数据库连接失败，请检查配置")
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	endpoint, _ := update.RepositoryURL(c.GitHubRepositoryURL)
 	updater := &update.Manager{Endpoint: endpoint, Stop: stop}
-	listener, e := net.Listen("tcp", c.Server.Listen)
-	if e != nil {
-		log.Fatal(e)
+	if listener == nil {
+		listener, e = net.Listen("tcp", c.Server.Listen)
+		if e != nil {
+			log.Fatal(e)
+		}
 	}
+	var browserAddress atomic.Value
+	browserAddress.Store(browserURL(listener.Addr()))
 	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 * 1024}
 	failures := make(chan error, 1)
 	serve := func(l net.Listener) {
@@ -85,6 +112,7 @@ func main() {
 		serve(next)
 		_ = listener.Close()
 		listener = next
+		browserAddress.Store(browserURL(next.Addr()))
 		return next.Addr().String(), nil
 	}
 	app := server.NewWithConfigFile(c, store, updater, configPath, rebind, materialService)
@@ -110,6 +138,14 @@ func main() {
 	}()
 	log.Printf("SPD Helper V%s 启动，监听 %s", version.Current, listener.Addr())
 	serve(listener)
+	desktopDone := startDesktop(ctx, stop, func() string { return browserAddress.Load().(string) })
+	defer func() {
+		stop()
+		select {
+		case <-desktopDone:
+		case <-time.After(time.Second):
+		}
+	}()
 	select {
 	case <-ctx.Done():
 		shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -122,4 +158,13 @@ func main() {
 	if e != nil && !errors.Is(e, http.ErrServerClosed) {
 		log.Fatal(e)
 	}
+}
+
+func browserURL(address net.Addr) string {
+	tcp := address.(*net.TCPAddr)
+	host, port, _ := net.SplitHostPort(tcp.String())
+	if tcp.IP.IsUnspecified() {
+		host = "localhost"
+	}
+	return (&url.URL{Scheme: "http", Host: net.JoinHostPort(host, port), Path: "/"}).String()
 }

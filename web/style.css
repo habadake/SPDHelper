@@ -1927,6 +1927,41 @@ select:focus {
   resize: vertical;
 }
 
+.setup-page {
+    max-width: 880px;
+    margin: 24px auto;
+    padding: 24px;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.setup-page h1 {
+    margin: 0 0 8px;
+    font-size: 24px;
+}
+
+.setup-page .config-raw {
+    margin-top: 20px;
+}
+
+.setup-actions {
+    position: sticky;
+    bottom: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px 16px;
+    padding: 8px 0;
+    background: #fff;
+    border-top: 1px solid var(--border);
+}
+
+.setup-actions p {
+    margin: 0 auto 0 0;
+}
+
 .config-fields {
   min-width: 0;
   margin: 0;
@@ -1944,6 +1979,12 @@ select:focus {
   margin-bottom: 16px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border);
+}
+
+.config-autostart {
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
 }
 
 .config-group h3 {

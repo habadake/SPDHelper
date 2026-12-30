@@ -23,7 +23,7 @@ const modules = [
         name: '系统工具',
         groups: [{
             name: '基础工具',
-            items: [['dept', '科室管理', '查询、新增和编辑科室资料'], ['dept-staff', '科室人员管理', '按科室查询人员、重置密码'], ['scheduled-tasks', '定时任务', '管理耗材全量更新和院区一键导入'], ['rfid', 'RFID 与二维码', '瑞华 RFID 打印、唯一码二维码']]
+            items: [['dept', '科室管理', '查询、新增和编辑科室资料'], ['dept-staff', '科室人员管理', '按科室查询人员、重置密码'], ['scheduled-tasks', '定时任务', '管理耗材全量更新、院区一键导入和软件自动更新'], ['rfid', 'RFID 与二维码', '瑞华 RFID 打印、唯一码二维码']]
         }, {
             name: '权限管理',
             items: [['user-roles', '用户角色管理', '按科室查询用户并批量分配或回收角色'], ['role-permissions', '角色权限分配', '维护角色及其菜单与功能权限']]
@@ -478,8 +478,9 @@ $('edit-config').addEventListener('click', async () => {
     status.textContent = '保存后立即生效。';
     updateSave();
   });
+    const startup = createAutostartSettings();
   configForm.form.hidden = true;
-  body.append(raw, configForm.form);
+    body.append(startup.section, raw, configForm.form);
   const syncForm = () => {
     try {
       configForm.sync();
@@ -560,6 +561,7 @@ $('edit-config').addEventListener('click', async () => {
     savedText = editor.value;
     configForm.form.hidden = raw.hidden = false;
     syncForm();
+      void startup.load();
   } catch (error) {
     status.textContent = error.message;
   }

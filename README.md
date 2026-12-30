@@ -8,23 +8,16 @@ Copyright (C) 2026 lyl2016
 
 ## 快速启动
 
-源码开发需要 Go 1.24 或更高版本。首次在 Windows 上运行时，从示例配置开始：
-
-```powershell
-Copy-Item config.example.json config.json
-# 编辑 config.json，填写实际的 SPD 地址和 MySQL 只读连接信息
-go run . -config config.json
-```
-
-打开 <http://localhost:8080>，使用 SPD 账号登录。也可以编译后运行：
+源码开发需要 Go 1.24 或更高版本。Windows 桌面首次运行时，浏览器会打开本机配置页。填写并保存后即可使用 SPD
+账号登录。后续运行会在任务栏通知区域显示 SPD Helper 图标，单击图标打开工作台。
 
 ```powershell
 go build -o bin/spdhelper.exe .
 ./bin/spdhelper.exe -config config.json
 ```
 
-使用 Release 部署时，将对应平台的可执行文件和配置放到部署机器上。Linux x64 首次运行前执行 `chmod +x spdhelper-linux-amd64`
-。配置文件可以用绝对路径指定，`server.data_dir` 的相对路径以配置文件所在目录为基准。
+使用 Release 部署时，将对应平台的可执行文件放到部署机器上。Linux x64 首次运行前执行 `chmod +x spdhelper-linux-amd64`
+，并根据 [配置示例](config.example.json) 填写配置。配置文件可以用绝对路径指定，`server.data_dir` 的相对路径以配置文件所在目录为基准。
 
 ## 页面模块
 
@@ -80,17 +73,17 @@ go build -o bin/spdhelper.exe .
 
 ### 系统工具
 
-| 分组     | 页面                                            | 功能                                                              |
-|----------|-------------------------------------------------|-------------------------------------------------------------------|
-| 基础工具 | [科室管理](docs/system/departments.md)          | 查询、新增、编辑科室资料。                                        |
-| 基础工具 | [科室人员管理](docs/system/department-staff.md) | 按科室查询人员，并执行密码重置等维护操作。                        |
-| 基础工具 | [定时任务](docs/system/scheduled-tasks.md)      | 信息员可管理耗材全量更新、院区产品一键导入及调价单失败告警。      |
-| 基础工具 | [RFID 与二维码](docs/system/rfid-qr.md)         | 菜单入口待开发。                                                  |
-| 权限管理 | [用户角色管理](docs/system/user-roles.md)       | 按科室查询用户，批量分配或回收角色。                              |
-| 权限管理 | [角色权限分配](docs/system/role-permissions.md) | 维护角色及其菜单和功能权限。                                      |
-| 接口协同 | [SPC 接口重推](docs/system/spc-retry.md)        | 菜单入口待开发。                                                  |
-| 接口协同 | [HIS 价表维护](docs/system/his-price-list.md)   | 菜单入口待开发。                                                  |
-| 接口协同 | [SPD / HRP 接口](docs/system/spd-hrp-soap.md)   | 查看接口说明与字段映射，使用配置的地址发起 SPD 和 HRP SOAP 调用。 |
+| 分组     | 页面                                            | 功能                                                                       |
+|----------|-------------------------------------------------|----------------------------------------------------------------------------|
+| 基础工具 | [科室管理](docs/system/departments.md)          | 查询、新增、编辑科室资料。                                                 |
+| 基础工具 | [科室人员管理](docs/system/department-staff.md) | 按科室查询人员，并执行密码重置等维护操作。                                 |
+| 基础工具 | [定时任务](docs/system/scheduled-tasks.md)      | 信息员可管理耗材全量更新、院区产品一键导入、调价单失败告警及软件自动更新。 |
+| 基础工具 | [RFID 与二维码](docs/system/rfid-qr.md)         | 菜单入口待开发。                                                           |
+| 权限管理 | [用户角色管理](docs/system/user-roles.md)       | 按科室查询用户，批量分配或回收角色。                                       |
+| 权限管理 | [角色权限分配](docs/system/role-permissions.md) | 维护角色及其菜单和功能权限。                                               |
+| 接口协同 | [SPC 接口重推](docs/system/spc-retry.md)        | 菜单入口待开发。                                                           |
+| 接口协同 | [HIS 价表维护](docs/system/his-price-list.md)   | 菜单入口待开发。                                                           |
+| 接口协同 | [SPD / HRP 接口](docs/system/spd-hrp-soap.md)   | 查看接口说明与字段映射，使用配置的地址发起 SPD 和 HRP SOAP 调用。          |
 
 ## 配置与运行数据
 

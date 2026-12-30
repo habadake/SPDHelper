@@ -103,6 +103,7 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 			snapshotTask:   {ID: snapshotTask, Title: "耗材全量更新", changed: make(chan struct{}, 1)},
 			importTask:     {ID: importTask, Title: "院区产品一键导入", changed: make(chan struct{}, 1)},
 			adjustmentTask: {ID: adjustmentTask, Title: "调价单失败告警", changed: make(chan struct{}, 1)},
+			updateTask:     {ID: updateTask, Title: "软件自动更新", changed: make(chan struct{}, 1)},
 		},
 	}
 	if settings, err := loadTasks(c.Server.DataDir, configPath); err != nil {
@@ -143,6 +144,9 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 		return s.reloadConfig(ctx, c, persist, rebind)
 	}}
 	mux.HandleFunc("GET /api/settings/config", editor.serve)
+	startup := s.autostartSettings(configPath)
+	mux.HandleFunc("GET /api/settings/autostart", startup)
+	mux.HandleFunc("PUT /api/settings/autostart", startup)
 	mux.HandleFunc("GET /api/scheduled-tasks", s.scheduledTasks)
 	mux.HandleFunc("PUT /api/scheduled-tasks/{id}", s.scheduledTasks)
 	mux.HandleFunc("POST /api/scheduled-tasks/{id}/run", s.scheduledTasks)
