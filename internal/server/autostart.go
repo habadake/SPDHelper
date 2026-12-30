@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"strings"
 	"sync"
 
 	"nimaime/spdhelper/internal/autostart"
@@ -50,4 +52,16 @@ func (s *Server) autostartSettings(configPath string) http.HandlerFunc {
 		}
 		respond(w, 200, status)
 	}
+}
+
+func localSettingsRequest(r *http.Request) bool {
+	remote, _, _ := net.SplitHostPort(r.RemoteAddr)
+	host := r.Host
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	host = strings.Trim(host, "[]")
+	return net.ParseIP(remote).IsLoopback() &&
+		(strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()) &&
+		sameOriginSettingsRequest(r)
 }

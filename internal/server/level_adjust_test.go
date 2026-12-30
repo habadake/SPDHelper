@@ -19,12 +19,13 @@ import (
 func TestLevelAdjust(t *testing.T) {
 	const base = `{"dept":"d","goodsId":"product-1","amount":"-20"`
 	const change = `{"id":"A","version":"1","qty":"30","actual":"5.50","remark":"复核"}`
-	const manual = `{"changes":[` + change + `]}`
+	const manual = `{"charging":"1","changes":[` + change + `]}`
 	for _, tc := range []struct {
 		name, action, body string
 		status             int
 	}{
 		{"query", "query", `{}`, 200},
+		{"invalid charging", "query", `{"charging":"2"}`, 400},
 		{"manual", "save", manual, 200},
 		{"no menu", "save", manual, 403},
 		{"wrong dept", "save", `{"dept":"other","changes":[` + change + `]}`, 403},
@@ -153,8 +154,8 @@ CREATE TABLE hos_stockpile_level(
  stoc_id, stockpile_id, goods_type, interface_type, goods_his_code, push_qty, taking_qty, status,
  push_datetime, last_update_datetime, data_type, is_packet, charging, cost_dept_id
 );
-CREATE TABLE hos_goods_info(id, hos_id, goods_name, goods_gg, made, general_name, icd_code);
-INSERT INTO hos_goods_info VALUES ('product-1','h','耗材名','100%','中国','通用名',NULL);
+CREATE TABLE hos_goods_info(id, hos_id, goods_name, goods_gg, made, general_name, icd_code, charging TEXT);
+INSERT INTO hos_goods_info VALUES ('product-1','h','耗材名','100%','中国','通用名',NULL,'1');
 INSERT INTO hos_stockpile_level(id,hos_id,dept_code,goods_id,goods_name,goods_gg,qty,version,expdt_end_date,batch_id,his_batch_id) VALUES
  ('A','h','d','product-1',NULL,NULL,30,1,'2027-02-01 00:00:00.000','preserved',123456789012345678),
  ('B','h','d','product-1','耗材名','100%',9.75,0,'2027-01-01',NULL,NULL),
@@ -170,14 +171,19 @@ INSERT INTO hos_stockpile_level(id,hos_id,dept_code,goods_id,goods_name,goods_gg
 
 func TestReadLevelAdjustFilters(t *testing.T) {
 	db := levelAdjustFixture(t)
-	for _, tc := range []struct{ word, zero, ids string }{
-		{"PRODUCT-1", "", "ABXZ"},
-		{"材名", "", "AB"},
-		{"%", "", "ABZ"},
-		{"100", "0", "ABX"},
-		{"", "1", "Z"},
+	for _, tc := range []struct{ word, zero, charging, ids string }{
+		{"PRODUCT-1", "", "", "ABXZ"},
+		{"材名", "", "", "AB"},
+		{"%", "", "", "ABZ"},
+		{"100", "0", "", "ABX"},
+		{"", "1", "", "Z"},
+		{"100", "0", "1", "AB"},
+		{"100", "0", "0", "X"},
+		{"", "1", "0", ""},
 	} {
-		page, err := readLevelAdjust(t.Context(), db, "h", levelAdjustRequest{Dept: "d", Keyword: tc.word, Zero: tc.zero}, false)
+		page, err := readLevelAdjust(t.Context(), db, "h", levelAdjustRequest{
+			Dept: "d", Keyword: tc.word, Zero: tc.zero, Charging: tc.charging,
+		}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -186,7 +192,7 @@ func TestReadLevelAdjustFilters(t *testing.T) {
 			ids.WriteString(epcText(row, "id"))
 		}
 		if ids.String() != tc.ids {
-			t.Fatalf("keyword %q, zero %q, matching IDs %q, want %q", tc.word, tc.zero, ids.String(), tc.ids)
+			t.Fatalf("keyword %q, zero %q, charging %q, matching IDs %q, want %q", tc.word, tc.zero, tc.charging, ids.String(), tc.ids)
 		}
 	}
 }

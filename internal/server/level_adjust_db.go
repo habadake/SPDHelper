@@ -48,6 +48,11 @@ func readLevelAdjust(ctx context.Context, db stockQuerier, corp string, q levelA
 		query += " AND s.goods_id = ?"
 		args = append(args, q.GoodsID)
 	default:
+		if q.Charging != "" {
+			// Match the material-level charging classification used by the inventory summary.
+			query += " AND (CASE WHEN g.charging = '1' THEN '1' ELSE '0' END) = ?"
+			args = append(args, q.Charging)
+		}
 		switch q.Zero {
 		case "0":
 			query += " AND s.qty <> 0"

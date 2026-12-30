@@ -6,11 +6,9 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"nimaime/spdhelper/internal/config"
@@ -28,8 +26,8 @@ func (e *configEditor) serve(w http.ResponseWriter, r *http.Request) {
 		respond(w, 404, map[string]string{"message": "未指定可编辑的配置文件"})
 		return
 	}
-	if !localSettingsRequest(r) {
-		respond(w, 403, map[string]string{"message": "请在部署机器上通过 localhost 或本机回环地址打开 SPD Helper 后编辑配置"})
+	if !sameOriginSettingsRequest(r) {
+		respond(w, 403, map[string]string{"message": "请从 SPD Helper 工作台打开配置"})
 		return
 	}
 	if !e.requireSession(w, r) {
@@ -97,17 +95,9 @@ func (e *configEditor) serve(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, result)
 }
 
-func localSettingsRequest(r *http.Request) bool {
-	remote, _, _ := net.SplitHostPort(r.RemoteAddr)
-	host := r.Host
-	if name, _, err := net.SplitHostPort(host); err == nil {
-		host = name
-	}
-	host = strings.Trim(host, "[]")
+func sameOriginSettingsRequest(r *http.Request) bool {
 	site := r.Header.Get("Sec-Fetch-Site")
-	return net.ParseIP(remote).IsLoopback() &&
-		(strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback()) &&
-		(site == "" || site == "same-origin")
+	return site == "" || site == "same-origin"
 }
 
 func configRevision(content []byte) string {

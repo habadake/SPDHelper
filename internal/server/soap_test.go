@@ -37,7 +37,7 @@ func TestSOAPInterfacesAndCalls(t *testing.T) {
 			`{"GOODS_NAME":"产品甲","NAME":"厂家乙","PK_INVOICE_B":"002","TAX_AMOUNTS":"0","UNIT_PRICE":"1.00002","code":"0003"}`},
 	}
 	wsdl := `<definitions xmlns="http://schemas.xmlsoap.org/wsdl/" xmlns:tns="urn:test:spd"
- xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+ xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:test:spd">
  <types><xs:schema><xs:import namespace="urn:test:spd" schemaLocation="?xsd=1"/></xs:schema></types>`
 	schema := `<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:test:spd">`
 	port, binding := `<portType name="SPD">`, `<binding type="tns:SPD"><soap:binding/>`

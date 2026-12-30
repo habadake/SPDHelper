@@ -41,6 +41,7 @@ function renderLevelStock(content) {
     his.placeholder = '输入全部或部分编码';
     const charging = field('charging', '是否收费', el('select'));
     charging.append(new Option('全部', ''), new Option('是', '是'), new Option('否', '否'));
+    charging.value = '是';
 
     const grid = new LayoutTable('level-stock', [
         ['department', '科室（科室ERP编码）', 220, true],
@@ -74,7 +75,8 @@ function renderLevelStock(content) {
     };
     reset.onclick = () => {
         dept.setValue('');
-        keyword.value = his.value = charging.value = '';
+        keyword.value = his.value = '';
+        charging.value = '是';
         apply();
     };
 
