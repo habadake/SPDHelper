@@ -45,6 +45,9 @@ function renderLevelAdjust(content) {
     keyword.placeholder = '输入部分 ID、名称或规格';
     const zero = field('zero', '库存是否为 0', el('select'));
     zero.append(new Option('全部', ''), new Option('否', '0'), new Option('是', '1'));
+    const charging = field('charging', '是否收费', el('select'));
+    charging.append(new Option('全部', ''), new Option('是', '1'), new Option('否', '0'));
+    charging.value = '1';
 
     let limited = false, busy = false, applied = null, dirty = false, home = '';
     let departmentsLoaded = false;
@@ -126,7 +129,7 @@ function renderLevelAdjust(content) {
     }
 
     function filters() {
-        return {dept: dept.value, keyword: keyword.value.trim(), zero: zero.value};
+        return {dept: dept.value, keyword: keyword.value.trim(), zero: zero.value, charging: charging.value};
     }
 
     function discard() {
@@ -171,6 +174,7 @@ function renderLevelAdjust(content) {
         if (!discard()) return;
         dept.setValue(home);
         keyword.value = zero.value = '';
+        charging.value = '1';
         load(filters());
     };
     save.onclick = async () => {

@@ -31,6 +31,7 @@ type levelAdjustRequest struct {
 	Dept      string            `json:"dept"`
 	Keyword   string            `json:"keyword"`
 	Zero      string            `json:"zero"`
+	Charging  string            `json:"charging"`
 	GoodsID   string            `json:"goodsId"`
 	Amount    string            `json:"amount"`
 	Confirmed *deductionPlan    `json:"confirmed"`
@@ -103,6 +104,7 @@ func (s *Server) levelAdjust(w http.ResponseWriter, r *http.Request) {
 	if media != "application/json" || decoder.Decode(&q) != nil || decoder.Decode(new(any)) != io.EOF ||
 		save != (len(q.Changes) > 0) || (action == "deduct") != (q.Confirmed != nil) ||
 		(q.Zero != "" && q.Zero != "0" && q.Zero != "1") ||
+		(q.Charging != "" && q.Charging != "0" && q.Charging != "1") ||
 		(!auto && (q.GoodsID != "" || q.Amount != "")) {
 		fail(400, "请检查查询条件和勾选的平账记录")
 		return

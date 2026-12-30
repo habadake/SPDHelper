@@ -1476,7 +1476,12 @@ test('三级库库存查询将旧布局的库存数量移到名称左侧，并�
         widths: {qty: 160}
     };
     h.context.api = async (url, options) => {
-        if (url === '/api/level-stock') return {rows: []};
+        if (url === '/api/level-stock') return {
+            rows: [
+                {dept_id: 'd1', department: '一科', goods_id: '101', charging: '是'},
+                {dept_id: 'd1', department: '一科', goods_id: '102', charging: '否'}
+            ]
+        };
         assert.equal(url, '/api/table-layout/level-stock');
         if (options?.method === 'PUT') saved = JSON.parse(options.body);
         return saved;
@@ -1487,6 +1492,16 @@ test('三级库库存查询将旧布局的库存数量移到名称左侧，并�
         page.root = true;
         h.context.renderLevelStock(page);
         await settle();
+        const charging = page.querySelectorAll('select').find(control => control.id === 'level-stock-charging');
+        const goodsID = () => page.querySelectorAll('tbody')[0].children[0].children[2].textContent;
+        assert.equal(charging.value, '是');
+        assert.equal(goodsID(), '101');
+        charging.value = '否';
+        charging.onchange();
+        assert.equal(goodsID(), '102');
+        page.querySelectorAll('button').find(control => control.textContent === '重置').onclick();
+        assert.equal(charging.value, '是');
+        assert.equal(goodsID(), '101');
         return page.querySelectorAll('th').filter(th => th.className === 'data-column');
     };
     const names = headers => headers.map(th => th.children[0].textContent);
@@ -1547,12 +1562,18 @@ test('三级库平账按科室查询，翻页保留调整和选中记录', async
     });
     assert.equal(dept.value, '二科');
     input('level-adjust-keyword').value = '123';
+    const charging = page.querySelectorAll('select').find(control => control.id === 'level-adjust-charging');
+    assert.equal(charging.value, '1');
+    charging.value = '0';
     page.querySelectorAll('form')[0].onsubmit({
         preventDefault() {
         }
     });
     await settle();
-    assert.deepEqual(requests, [{dept: '', keyword: '', zero: ''}, {dept: 'd2', keyword: '123', zero: ''}]);
+    assert.deepEqual(requests, [
+        {dept: '', keyword: '', zero: '', charging: '1'},
+        {dept: 'd2', keyword: '123', zero: '', charging: '0'}
+    ]);
     assert.equal(button('导出'), undefined);
     assert.equal(page.querySelectorAll('input').some(control => control.type === 'date'), false);
     const selectPage = page.querySelectorAll('input').find(control => control.className === 'selection-checkbox');
@@ -1569,6 +1590,11 @@ test('三级库平账按科室查询，翻页保留调整和选中记录', async
     assert.equal(actual().value, '1');
     assert.equal(selectPage.checked, true);
     assert.equal(requests.length, 2);
+    h.context.confirm = () => true;
+    button('重置').onclick();
+    await settle();
+    assert.equal(charging.value, '1');
+    assert.deepEqual(requests[2], {dept: 'd1', keyword: '', zero: '', charging: '1'});
 });
 
 test('定时任务自动保存，连续编辑按顺序提交，各项任务独立处理', async () => {
