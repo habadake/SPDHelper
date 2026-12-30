@@ -1,5 +1,9 @@
 # SPD 辅助工作平台
 
+Copyright (C) 2026 lyl2016
+
+本项目采用 GNU GPL 第 3 版许可，详见 [LICENSE](LICENSE)。第三方组件按其各自的许可证授权，详见相应的许可证文件。
+
 独立的 Go 前后端服务，使用内嵌 HTML/CSS/JavaScript，无 Node.js 运行依赖。数据库使用 go-sql-driver/mysql；XLSX 导出使用标准库生成。原 SPD 系统保持独立，后续功能通过服务端逐项接入。
 
 ## 启动
