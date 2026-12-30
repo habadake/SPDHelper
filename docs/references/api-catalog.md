@@ -70,7 +70,8 @@
 | HRP SOAP            | 《衡阳市中心医院 SPD-用友HRP接口方案》v260513、`HRP.py` | `spdApiServer(arg0, arg1)`，接口编号放在 `arg0`。表格和 XLSX 按接口映射中文字段，附加字段保留原名。                         |
 
 在「系统工具 → 接口协同 → SPD / HRP 接口」选择接口后，页面按接口显示参数、返回字段及本地分页，支持将本次全部结果导出为
-XLSX。SPI103 支持多条计费明细，提交前显示确认。可在本机配置编辑器修改 `soap.spd_wsdl_url` 和 `soap.hrp_url`，留空使用附件中的地址。SOAP
+XLSX。SPI103 支持多条计费明细，提交前显示确认。信息员可在配置编辑器修改 `soap.spd_wsdl_url` 和 `soap.hrp_url`
+，留空使用附件中的地址。SOAP
 服务地址与 SPD 原站及只读数据库地址分别配置。
 
 ### HRP WebService

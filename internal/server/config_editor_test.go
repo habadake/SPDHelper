@@ -38,12 +38,13 @@ func TestConfigEditor(t *testing.T) {
 		}
 		return true
 	}}
-	request := func(method, host, remote, revision string, signedIn bool, body []byte, want int) *httptest.ResponseRecorder {
+	request := func(method, site, revision string, signedIn bool, body []byte, want int) *httptest.ResponseRecorder {
 		t.Helper()
-		r := httptest.NewRequest(method, "http://"+host+"/api/settings/config", bytes.NewReader(body))
-		r.RemoteAddr = remote
+		r := httptest.NewRequest(method, "http://helper.example:8080/api/settings/config", bytes.NewReader(body))
+		r.RemoteAddr = "192.0.2.10:54321"
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("If-Match", revision)
+		r.Header.Set("Sec-Fetch-Site", site)
 		if signedIn {
 			r.AddCookie(&http.Cookie{Name: cookieName, Value: "test"})
 		}
@@ -54,11 +55,9 @@ func TestConfigEditor(t *testing.T) {
 		}
 		return w
 	}
-	const host, local = "localhost:8080", "127.0.0.1:54321"
-	request("GET", host, "192.0.2.10:54321", "", true, nil, 403)
-	request("GET", "helper.example:8080", local, "", true, nil, 403)
-	request("GET", host, local, "", false, nil, 401)
-	read := request("GET", host, local, "", true, nil, 200)
+	request("GET", "cross-site", "", true, nil, 403)
+	request("GET", "same-origin", "", false, nil, 401)
+	read := request("GET", "same-origin", "", true, nil, 200)
 	var loaded struct {
 		Content  string
 		Revision string
@@ -67,10 +66,12 @@ func TestConfigEditor(t *testing.T) {
 		t.Fatalf("configuration did not round-trip: %v", err)
 	}
 
-	request("PUT", host, local, loaded.Revision, true, []byte(`{"spd":{}}`), 400)
 	updated := bytes.Replace(original, []byte(":8080"), []byte(":8081"), 1)
-	request("PUT", host, local, loaded.Revision, true, updated, 200)
-	request("PUT", host, local, loaded.Revision, true, original, 409)
+	request("PUT", "same-site", loaded.Revision, true, updated, 403)
+	request("PUT", "same-origin", loaded.Revision, false, updated, 401)
+	request("PUT", "same-origin", loaded.Revision, true, []byte(`{"spd":{}}`), 400)
+	request("PUT", "same-origin", loaded.Revision, true, updated, 200)
+	request("PUT", "same-origin", loaded.Revision, true, original, 409)
 	saved, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(saved, updated) {
 		t.Fatalf("expected saved configuration on disk: %v", err)
@@ -157,10 +158,11 @@ func TestConfigSaveReloadsRunningServer(t *testing.T) {
 
 	put := func(next config.Config, revision string, want int) {
 		t.Helper()
-		req := httptest.NewRequest("PUT", "http://localhost:8080/api/settings/config", bytes.NewReader(toJSON(next)))
-		req.RemoteAddr = "127.0.0.1:12345"
+		req := httptest.NewRequest("PUT", "http://helper.example:8080/api/settings/config", bytes.NewReader(toJSON(next)))
+		req.RemoteAddr = "192.0.2.10:12345"
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("If-Match", revision)
+		req.Header.Set("Origin", "http://helper.example:8080")
 		req.Header.Set("Sec-Fetch-Site", "same-origin")
 		req.AddCookie(&http.Cookie{Name: cookieName, Value: id})
 		w := httptest.NewRecorder()
@@ -220,8 +222,8 @@ func TestConfigSaveReloadsRunningServer(t *testing.T) {
 		{"POST", "/api/update/install"},
 		{"POST", "/api/update/upload"},
 	} {
-		req := httptest.NewRequest(endpoint.method, "http://localhost:8080"+endpoint.path, nil)
-		req.RemoteAddr = "127.0.0.1:12345"
+		req := httptest.NewRequest(endpoint.method, "http://helper.example:8080"+endpoint.path, nil)
+		req.RemoteAddr = "192.0.2.10:12345"
 		req.AddCookie(&http.Cookie{Name: cookieName, Value: id})
 		w := httptest.NewRecorder()
 		server.ServeHTTP(w, req)
