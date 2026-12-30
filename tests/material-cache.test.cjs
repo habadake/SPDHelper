@@ -102,6 +102,12 @@ class Element{
         return this.children[0] ?? null;
     }
  append(...nodes){for(const node of nodes){node.parent=this;this.children.push(node);}}
+
+    after(node) {
+        node.remove();
+        node.parent = this.parent;
+        this.parent.children.splice(this.parent.children.indexOf(this) + 1, 0, node);
+    }
  prepend(...nodes){for(const node of nodes)node.parent=this;this.children.unshift(...nodes);}
  replaceChildren(...nodes){for(const node of this.children)node.parent=null;this.children=[];this.append(...nodes);}
 
@@ -710,6 +716,82 @@ test('catalog dialog edits all quotes as a draft and saves them together',async(
  ]}]);
 });
 
+test('采购单批量关闭要求所选状态全部有效，并一次提交跨页选择', async () => {
+    const h = pageHarness();
+    await settle();
+    const page = new Element('section');
+    page.root = true;
+    const supported = [20, 30, 40, 50];
+    const targets = Array.from({length: 52}, (_, i) => ({billId: 'PO' + i, status: supported[i % supported.length]}));
+    const records = [{billId: 'DONE', status: 60}, ...targets];
+    const calls = [];
+    let finish;
+    h.context.api = async (url, options) => {
+        if (url === '/api/purchase-orders') return records;
+        if (url === '/api/purchase-orders/suppliers') return {suppliers: []};
+        if (url === '/api/table-layout/purchase-orders') return null;
+        if (url === '/api/purchase-orders/batch-close') {
+            assert.equal(options.method, 'POST');
+            assert.ok(options.timeoutMs > 5 * 60 * 1000);
+            calls.push(JSON.parse(options.body));
+            return new Promise(resolve => {
+                finish = resolve;
+            });
+        }
+        assert.fail(url);
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/purchase-orders.js'), 'utf8'), h.context);
+    h.context.renderPurchaseOrders(page);
+    await settle();
+    const [filters, grid] = page.children;
+    const toolbar = grid.children[0];
+    const batch = toolbar.children.find(button => button.textContent === '批量关闭');
+    assert.equal(batch.disabled, true);
+    const message = filters.querySelectorAll('span').find(node => node.attributes.get('role') === 'status');
+    const selectAll = toolbar.querySelectorAll('input')[0];
+    selectAll.checked = true;
+    selectAll.onchange();
+    batch.onclick();
+    assert.equal(calls.length, 0);
+    assert.equal(h.content.querySelectorAll('dialog').length, 0);
+    assert.match(message.textContent, /只能对已提交、部分确认、全部确认、部分收货/);
+
+    const firstRow = grid.querySelectorAll('tbody')[0].children[0];
+    const check = firstRow.querySelectorAll('input')[0];
+    check.checked = false;
+    check.onchange();
+    batch.onclick();
+    const dialog = h.content.querySelectorAll('dialog').at(-1);
+    const form = dialog.querySelectorAll('form')[0];
+    const reason = form.querySelectorAll('textarea')[0];
+    reason.value = '测试原因';
+    const submitted = form.onsubmit({
+        preventDefault() {
+        }
+    });
+    await settle();
+    assert.deepEqual(calls, [{billIds: targets.map(row => row.billId), closingReason: '测试原因'}]);
+    assert.equal(dialog.open, true);
+    assert.equal(reason.disabled, true);
+    assert.match(form.querySelectorAll('p').find(node => node.attributes.get('role') === 'status').textContent, /正在提交/);
+    finish({closedBillIds: targets.map(row => row.billId)});
+    await submitted;
+    assert.match(message.textContent, /已关闭 52 张采购单/);
+    assert.equal(grid.querySelectorAll('td').filter(cell => cell.textContent === '已关闭').length, 49);
+});
+
+test('采购单批量关闭连接中断时提示重新查询状态', async () => {
+    const context = vm.createContext({
+        api: async () => {
+            throw new Error('连接中断');
+        }
+    });
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/purchase-orders.js'), 'utf8'), context);
+    const result = await context.submitPurchaseBatchClose(['PO1', 'PO2'], '');
+    assert.deepEqual([...result.closedBillIds], []);
+    assert.match(result.issue, /请重新查询采购单状态/);
+});
+
 test('action column width follows the widest rendered action group',()=>{
  const context=vm.createContext({el:tag=>new Element(tag)});
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../web/change-bills.js'),'utf8'),context);
@@ -930,6 +1012,27 @@ test('用户角色表固定字段，本地翻页并导出选中用户或全部�
     assert.deepEqual(downloads[0].rows[0], ['序号', '用户编码', '用户名称', '科室名称', '角色一']);
     assert.deepEqual(downloads[0].rows[1], [1, '0000', '用户0', '示例科室', '是']);
     assert.equal(downloads[0].rows[2][4], '否');
+    const selection = title => page.querySelectorAll('label')
+        .find(label => label.children[1]?.textContent === title).children[0];
+    const pageSelect = selection('全选本页');
+    const allSelect = selection('全选全部');
+    pageSelect.checked = true;
+    pageSelect.onchange();
+    assert.equal(allSelect.indeterminate, true);
+    allSelect.checked = true;
+    allSelect.onchange();
+    assert.equal(allSelect.checked, true);
+    assert.equal(allSelect.indeterminate, false);
+    assert.equal(button('批量设置角色').disabled, false);
+    button('下一页').onclick();
+    assert.equal(tableRows()[0].querySelectorAll('input')[0].checked, true);
+    assert.equal(pageSelect.checked, true);
+    await button('导出选中内容').onclick();
+    assert.deepEqual(downloads.pop().rows, downloads[0].rows);
+    allSelect.checked = false;
+    allSelect.onchange();
+    assert.equal(button('批量设置角色').disabled, true);
+    button('首页').onclick();
     const selectFirst = () => {
         const checkbox = tableRows()[0].querySelectorAll('input')[0];
         checkbox.checked = true;
@@ -942,12 +1045,19 @@ test('用户角色表固定字段，本地翻页并导出选中用户或全部�
     const search = page.querySelectorAll('input').find(el => el.placeholder === '搜索用户名称、编码或科室');
     search.value = '无匹配';
     search.oninput();
+    assert.equal(allSelect.disabled, true);
     await button('导出选中内容').onclick();
     assert.deepEqual(downloads[1].rows.slice(1).map(row => row[1]), ['0000', '0050']);
     button('清空选择').onclick();
     assert.equal(button('导出').disabled, true);
     search.value = '用户50';
     search.oninput();
+    allSelect.checked = true;
+    allSelect.onchange();
+    await button('导出选中内容').onclick();
+    assert.deepEqual(downloads.pop().rows.slice(1), [[1, '0050', '用户50', '示例科室', '是']]);
+    allSelect.checked = false;
+    allSelect.onchange();
     await button('导出').onclick();
     assert.deepEqual(downloads[2].rows.slice(1), [[1, '0050', '用户50', '示例科室', '是']]);
     assert.deepEqual(requests, ['/api/user-roles', '/api/user-roles/users']);
@@ -1189,6 +1299,145 @@ test('科室人员新增与编辑共用表单，编辑锁定账号并提交原�
     assert.equal(writes[1].userCode, 'staff1');
     assert.equal(writes[1].ename, '甲改');
     assert.equal(writes[1].userAddress, undefined);
+});
+
+test('二级库存默认查询SPD运营中心，清空科室后可跨页全选并导出', async () => {
+    const h = pageHarness();
+    await settle();
+    const page = new Element('section'), requests = [];
+    page.root = true;
+    const stock = Array.from({length: 52}, (_, index) => ({
+        goods_id: String(index + 1),
+        department: 'SPD运营中心',
+        qty: '2.00',
+        price: index === 1 ? 1.125 : 1.25,
+        amount: index === 0 ? 2.125 : 2.5,
+        icd_code: '001234567890123456789012345',
+        in_time: '2026-12-29 14:03:21'
+    }));
+    Object.assign(stock[0], {qty: '0.1', supplier: '甲供应商', batch: 'B1', unique_code: 'C1'});
+    Object.assign(stock[51], {goods_id: '1', qty: '0.2', supplier: '乙供应商', batch: 'B2', unique_code: 'C2'});
+    h.context.api = async url => {
+        if (url === '/api/table-layout/secondary-stock') return {order: ['goods_id', 'name', 'spec', 'maker', 'qty', 'batch']};
+        if (url === '/api/secondary-stock/options') return {
+            departments: [{id: 'center', name: 'SPD运营中心'}], default_dept_id: 'center', suppliers: []
+        };
+        const [path, params] = url.split('?');
+        assert.equal(path, '/api/secondary-stock');
+        requests.push(Object.fromEntries(new URLSearchParams(params)));
+        return {rows: stock};
+    };
+    let exported;
+    h.context.XLSX = {
+        utils: {
+            book_new: () => ({}),
+            aoa_to_sheet: rows => rows,
+            book_append_sheet: (book, sheet) => book.rows = sheet
+        },
+        writeFile: (book, filename) => {
+            exported = {rows: book.rows, filename};
+        }
+    };
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/secondary-stock.js'), 'utf8'), h.context);
+    h.context.renderSecondaryStock(page);
+    await settle();
+    assert.deepEqual(requests, [{
+        dept_id: 'center',
+        keyword: '',
+        mode: '',
+        temporary: '',
+        supplier_id: '',
+        maker: '',
+        certificate: '',
+        unique_code: ''
+    }]);
+    const form = page.querySelectorAll('form')[0];
+    const button = label => page.querySelectorAll('button').find(control => control.textContent === label);
+    const dept = form.querySelectorAll('input').find(input => input.id === 'secondary-stock-dept');
+    assert.equal(dept.value, 'SPD运营中心');
+    const mode = form.querySelectorAll('select')[0];
+    assert.deepEqual(mode.children.map(option => option.textContent), ['全部', '高值', '低值']);
+    dept.onclick();
+    form.querySelectorAll('button').find(control => control.children[0]?.textContent === '全部科室').onclick();
+    mode.value = '20';
+    form.onsubmit({
+        preventDefault() {
+        }
+    });
+    await settle();
+    assert.equal(requests[1].dept_id, '');
+    assert.equal(requests[1].mode, '20');
+    const body = () => page.querySelectorAll('tbody')[0];
+    const headers = page.querySelectorAll('th').filter(th => th.className === 'data-column').map(th => th.children[0].textContent);
+    assert.equal(headers[headers.indexOf('库存数量') - 1], '库存科室');
+    assert.equal(headers[headers.indexOf('有效期') + 1], '入库时间');
+    assert.equal(body().children.length, 50);
+    const selectAll = page.querySelectorAll('input').find(input => input.className === 'selection-checkbox');
+    selectAll.checked = true;
+    selectAll.onchange();
+    button('下一页').onclick();
+    assert.equal(requests.length, 2);
+    assert.equal(body().children.length, 2);
+    assert.equal(body().children[0].children[0].textContent, '51');
+    assert.equal(body().querySelectorAll('input')[0].checked, true);
+    const inventoryButton = button('盘点表导出');
+    const exportButton = button('导出选中内容');
+    const sumButton = button('库存求和导出');
+    assert.equal(sumButton.parent.children.indexOf(sumButton), inventoryButton.parent.children.indexOf(inventoryButton) + 1);
+    assert.equal(exportButton.parent.children.indexOf(exportButton), sumButton.parent.children.indexOf(sumButton) + 1);
+    let inventoryRequest;
+    h.context.fetch = async url => {
+        inventoryRequest = url;
+        return {ok: true, blob: async () => ({})};
+    };
+    mode.value = '10';
+    await inventoryButton.onclick();
+    const [inventoryPath, inventoryParams] = inventoryRequest.split('?');
+    assert.equal(inventoryPath, '/api/secondary-stock/inventory');
+    assert.deepEqual(Object.fromEntries(new URLSearchParams(inventoryParams)), requests[1]);
+    await button('导出选中内容').onclick();
+    assert.equal(exported.filename, '二级库存管理.xlsx');
+    assert.equal(exported.rows.length, 53);
+    assert.equal(exported.rows[0].length, 23);
+    assert.deepEqual(Array.from(exported.rows[0].slice(5, 7)), ['库存科室', '库存数量']);
+    assert.equal(exported.rows[52][0], 52);
+    assert.equal(exported.rows[52][5], 'SPD运营中心');
+    const sheet = xlsx.utils.aoa_to_sheet(exported.rows);
+    assert.equal(sheet.J53.t, 'n');
+    assert.equal(sheet.J53.v, 1.25);
+    assert.equal(sheet.K53.t, 'n');
+    assert.equal(sheet.K53.v, 2.5);
+    assert.equal(exported.rows[52][13], '2026-12-29 14:03:21');
+    assert.equal(exported.rows[52][17], '001234567890123456789012345');
+    await sumButton.onclick();
+    const summaryRows = exported.rows;
+    assert.equal(exported.filename, '二级库存求和.xlsx');
+    assert.equal(summaryRows.length, 52);
+    for (const label of ['批号', '高值唯一码', '生产日期', '有效期', '入库时间']) {
+        assert.equal(summaryRows[0].includes(label), false);
+    }
+    const summaryValue = (rows, label) => rows[1][rows[0].indexOf(label)];
+    assert.equal(summaryValue(summaryRows, '物资ID'), '1');
+    assert.equal(summaryValue(summaryRows, '库存数量'), 0.3);
+    assert.equal(summaryValue(summaryRows, '总金额'), 4.625);
+    assert.equal(summaryValue(summaryRows, '供应商'), '甲供应商、乙供应商');
+    const lastRowCheckbox = body().children[1].querySelectorAll('input')[0];
+    lastRowCheckbox.checked = false;
+    lastRowCheckbox.onchange();
+    await sumButton.onclick();
+    assert.equal(summaryValue(exported.rows, '库存数量'), 0.1);
+    assert.equal(summaryValue(exported.rows, '总金额'), 2.125);
+    button('清空选择').onclick();
+    await sumButton.onclick();
+    assert.equal(summaryValue(exported.rows, '库存数量'), 0.3);
+    button('首页').onclick();
+    button('价格').onclick();
+    assert.equal(body().children[0].children[2].textContent, '2');
+    button('总金额').onclick();
+    assert.equal(body().children[0].children[2].textContent, '1');
+    button('重置').onclick();
+    await settle();
+    assert.deepEqual(requests[2], requests[0]);
 });
 
 test('三级库库存查询将旧布局的库存数量移到名称左侧，并保留后续调整', async () => {

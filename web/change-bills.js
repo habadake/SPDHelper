@@ -108,17 +108,42 @@ class TablePagination {
     return this.mode==='local'?rows.slice((this.page-1)*this.size,this.page*this.size):rows;
   }
 }
+
+// Align the decimal strings returned by SQL before adding, including signed returns.
+function addDecimalStrings(left, right) {
+    if (left === '' && right === '') return '';
+    const [a, af] = decimalParts(left);
+    const [b, bf] = decimalParts(right);
+    const scale = Math.max(af.length, bf.length);
+    const sum = BigInt(a + af.padEnd(scale, '0')) + BigInt(b + bf.padEnd(scale, '0'));
+    if (!scale) return String(sum);
+    const digits = String(sum < 0n ? -sum : sum).padStart(scale + 1, '0');
+    const fraction = digits.slice(-scale).replace(/0+$/, '');
+    return (sum < 0n ? '-' : '') + digits.slice(0, -scale) + (fraction ? '.' + fraction : '');
+}
+
+function decimalParts(value) {
+    const [coefficient, exponent = '0'] = (value || '0').toLowerCase().split('e');
+    const [whole, fraction = ''] = coefficient.split('.');
+    const sign = whole.startsWith('-') ? '-' : '';
+    const digits = whole.slice(sign.length) + fraction;
+    const point = whole.length - sign.length + Number(exponent);
+    if (point <= 0) return [sign + '0', '0'.repeat(-point) + digits];
+    return [sign + digits.slice(0, point).padEnd(point, '0'), digits.slice(point)];
+}
+
 class LayoutTable {
     constructor(id, fields, actions = [], {
         showSelectAll = true,
         selectPageOnly = false,
+        selectAcrossPages = false,
         showFieldSettings = true,
         showExport = true,
         selectionButton = null,
         primaryButton = null,
         filename = "表格数据.xlsx",
         exportRowNumbers = false,
-        summaryExport = null,
+        summaryExports = [],
         paginationMode = "local",
         pageSize = 50,
         loadPage = null,
@@ -156,6 +181,22 @@ class LayoutTable {
     };
     const selection = el('label', 'selection-toggle');
         selection.append(this.selectAll, el('span', '', selectPageOnly ? '全选本页' : '全选'));
+        if (showSelectAll) this.controls.append(selection);
+        if (showSelectAll && selectPageOnly && selectAcrossPages) {
+            const allRowsSelection = el('label', 'selection-toggle');
+            this.selectAllRows = el('input', 'selection-checkbox');
+            this.selectAllRows.type = 'checkbox';
+            this.selectAllRows.title = '选择当前筛选结果的全部记录（跨页）';
+            this.selectAllRows.onchange = () => {
+                for (const row of this.rows) {
+                    if (this.selectAllRows.checked) this.selected.add(row);
+                    else this.selected.delete(row);
+                }
+                this.render();
+            };
+            allRowsSelection.append(this.selectAllRows, el('span', '', '全选全部'));
+            this.controls.append(allRowsSelection);
+        }
     this.selectionSummary = el('span', 'selection-summary');
     this.clearSelection = el('button', 'secondary', '清空选择');
     this.clearSelection.type = 'button';
@@ -164,16 +205,21 @@ class LayoutTable {
     settings.type = 'button';
     settings.onclick = async () => { await this.ready; this.showSettings(); };
     this.error = el('span', 'error-message');
-    if (showSelectAll) this.controls.append(selection, this.selectionSummary, this.clearSelection);
+        if (showSelectAll) this.controls.append(this.selectionSummary, this.clearSelection);
     this.controls.append(el('span', 'layout-toolbar-spacer'));
         this.selectionButton = selectionButton;
         if (selectionButton) this.controls.append(selectionButton);
     if (showFieldSettings) this.controls.append(settings);
-        if (showExport && summaryExport) {
-      this.summaryButton = el('button', 'export-button', '导出汇总');
-      this.summaryButton.type = 'button';
-      this.summaryButton.onclick = () => this.runExport(this.summaryButton, summaryExport);
-      this.controls.append(this.summaryButton);
+        this.summaryButtons = [];
+        if (showExport) {
+            for (const summary of summaryExports) {
+                const label = summary.label ?? '导出汇总';
+                const button = el('button', 'export-button', label);
+                button.type = 'button';
+                button.onclick = () => this.runExport(button, summary);
+                this.summaryButtons.push({button, label});
+                this.controls.append(button);
+            }
     }
         if (showExport && !primaryButton) {
       this.exportButton = el('button', 'export-button', '导出');
@@ -209,7 +255,7 @@ class LayoutTable {
       const keys = this.columnKeys();
       this.order = [...new Set([...keys.slice(0, this.lockedCount), ...(Array.isArray(saved.order) ? saved.order.filter(k => keys.includes(k)) : []), ...keys])].filter(k=>keys.includes(k));
         if (this.orderMigration && (saved.orderVersion ?? 0) < this.orderMigration.version) {
-            this.order = this.orderMigration.apply(this.order);
+            this.order = this.orderMigration.apply(this.order, saved.orderVersion ?? 0);
         }
       this.hidden = this.fields.filter(f => !f.required && saved.hidden?.includes(f.key)).map(f => f.key);
       this.widths = Object.fromEntries(this.fields.filter(f => Number.isFinite(saved.widths?.[f.key])).map(f => [f.key, Math.max(80, Math.min(800, saved.widths[f.key]))]));
@@ -273,6 +319,12 @@ class LayoutTable {
       this.selectAll.checked = selectable.length > 0 && count === selectable.length;
       this.selectAll.indeterminate = count > 0 && count < selectable.length;
       this.selectAll.disabled = !selectable.length;
+      if (this.selectAllRows) {
+          const selectedCount = this.rows.filter(row => this.selected.has(row)).length;
+          this.selectAllRows.checked = this.rows.length > 0 && selectedCount === this.rows.length;
+          this.selectAllRows.indeterminate = selectedCount > 0 && selectedCount < this.rows.length;
+          this.selectAllRows.disabled = !this.rows.length;
+      }
     this.selectionSummary.textContent = '已选 ' + this.selected.size + ' 条';
     this.clearSelection.disabled = !this.selected.size;
       if (this.selectionButton) this.selectionButton.disabled = !this.selected.size;
@@ -281,9 +333,9 @@ class LayoutTable {
       this.exportButton.disabled = exportDisabled;
       this.exportButton.textContent = this.exporting === this.exportButton ? '正在导出…' : this.selected.size ? '导出选中内容' : '导出';
     }
-    if (this.summaryButton) {
-      this.summaryButton.disabled = exportDisabled;
-      this.summaryButton.textContent = this.exporting === this.summaryButton ? '正在导出…' : '导出汇总';
+      for (const {button, label} of this.summaryButtons) {
+          button.disabled = exportDisabled;
+          button.textContent = this.exporting === button ? '正在导出…' : label;
     }
   }
   showSettings() {
@@ -456,6 +508,7 @@ class LayoutTable {
     }
   }
   async export(summary) {
+      if (summary?.download) return summary.download();
     let fields = this.visible();
     if(this.exportAll)return this.exportAll(fields);
     for (const field of this.fields) {
@@ -478,9 +531,21 @@ class LayoutTable {
     const downloadName = typeof filename === 'function' ? filename() : filename;
     const response=await fetch('/api/table-export',{method:'POST',headers:{'Content-Type':'application/json'},body});
     if(!response.ok)throw new Error('导出失败');
-    const url=URL.createObjectURL(await response.blob()),link=el('a');link.href=url;link.download=downloadName;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+      await downloadTableWorkbook(response, downloadName);
   }
 }
+
+async function downloadTableWorkbook(response, filename) {
+    const url = URL.createObjectURL(await response.blob());
+    const link = el('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function createTableStamp({text, color, engraving}, direction = 'straight') {
   const stamp = el('span', 'table-stamp' + (direction === 'diagonal' ? ' table-stamp-diagonal' : ''));
   stamp.setAttribute('role', 'img');

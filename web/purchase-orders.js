@@ -8,6 +8,7 @@ const purchaseOrderStatuses = {
 const purchaseLineStatuses = {0: '未确认', 10: '已确认', 15: '部分发货', 16: '全部发货', 20: '已收货', 30: '已关闭'};
 const purchaseOrderModes = {10: '低值采购', 20: '高值采购', 30: '办公用品', 40: '手术包', 50: '灭菌包', 60: '试剂'};
 const closablePurchaseOrderStatuses = new Set(['20', '30', '40', '50']);
+const purchaseCloseStatusMessage = '只能对已提交、部分确认、全部确认、部分收货的采购单进行关闭。';
 
 const purchaseOrderFields = [
   ['billId', '采购单号', 165, true], ['status', '状态', 100, true],
@@ -81,9 +82,46 @@ function renderPurchaseOrderHeader(container, order) {
 function confirmPurchaseOrderClose(row, onClosed, line = null) {
     const path = '/api/purchase-orders/' + encodeURIComponent(row.billId) +
         (line ? '/lines/' + encodeURIComponent(line.id) : '') + '/close';
+    const details = line ? [
+        el('p', '', '仅关闭第 ' + (line.rowNumber || line.id) + ' 行 · ' + line.hosGoodsName),
+        el('p', 'muted', [line.goodsGg, '采购数量 ' + line.hosPurQty + line.hosUnit, '已收货 ' + line.receiveHosQty + line.hosUnit].filter(Boolean).join(' · '))
+    ] : [];
+    showPurchaseCloseDialog({
+        titleText: (line ? '关闭明细 · ' : '整单关闭 · ') + row.billId,
+        details,
+        progress: line ? '正在关闭明细…' : '正在关闭采购单…',
+        supplierSignIn: !line,
+        submitClose: closingReason => api(path, {method: 'POST', body: JSON.stringify({closingReason})}),
+        onClosed: result => onClosed(result.status)
+    });
+}
+
+async function submitPurchaseBatchClose(billIds, closingReason) {
+    const issue = '批量关闭结果未完整返回，请重新查询采购单状态后再操作。';
+    try {
+        const result = await api('/api/purchase-orders/batch-close', {
+            method: 'POST', body: JSON.stringify({billIds, closingReason}),
+            // Allow time for session validation and the local query before the supplier request.
+            timeoutMs: 13 * 60 * 1000
+        });
+        if (Array.isArray(result.closedBillIds)) return result;
+    } catch (error) {
+        if (error.status) throw error;
+    }
+    return {closedBillIds: [], issue};
+}
+
+function showPurchaseCloseDialog({
+                                     titleText,
+                                     details,
+                                     progress,
+                                     supplierSignIn,
+                                     submitClose,
+                                     onClosed
+                                 }) {
     const dialog = el('dialog', 'material-dialog');
     const header = el('div', 'material-dialog-header');
-    const title = el('h2', '', (line ? '关闭明细 · ' : '整单关闭 · ') + row.billId);
+    const title = el('h2', '', titleText);
     title.id = 'purchase-order-close-title';
     dialog.setAttribute('aria-labelledby', title.id);
     header.append(title);
@@ -98,11 +136,8 @@ function confirmPurchaseOrderClose(row, onClosed, line = null) {
     const message = el('p', 'muted');
     message.setAttribute('role', 'status');
     message.hidden = true;
-    if (line) {
-        body.append(el('p', '', '仅关闭第 ' + (line.rowNumber || line.id) + ' 行 · ' + line.hosGoodsName),
-            el('p', 'muted', [line.goodsGg, '采购数量 ' + line.hosPurQty + line.hosUnit, '已收货 ' + line.receiveHosQty + line.hosUnit].filter(Boolean).join(' · ')));
-    }
-    body.append(field, message);
+    body.append(...details, field);
+    body.append(message);
 
     const footer = el('div', 'material-dialog-footer');
     const cancel = el('button', 'secondary', '取消');
@@ -132,21 +167,19 @@ function confirmPurchaseOrderClose(row, onClosed, line = null) {
         signIn.hidden = true;
         message.hidden = false;
         message.className = 'muted';
-        message.textContent = line ? '正在关闭明细…' : '正在关闭采购单…';
+        message.textContent = progress;
         let result;
         try {
-            result = await api(path, {
-                method: 'POST', body: JSON.stringify({closingReason})
-            });
+            result = await submitClose(closingReason);
         } catch (error) {
             message.className = 'error-message';
             message.textContent = error.message;
-            signIn.hidden = !!line || error.status !== 428;
+            signIn.hidden = !supplierSignIn || error.status !== 428;
             submit.disabled = cancel.disabled = reason.disabled = false;
             return;
         }
         dialog.close();
-        onClosed(result.status);
+        onClosed(result);
     };
     document.body.append(dialog);
     dialog.showModal();
@@ -271,6 +304,9 @@ function renderPurchaseOrders(content) {
         } : order);
         grid.setRows(resultStatus ? rows.filter(order => order.statusCode === resultStatus) : rows, null, grid.pagination.page);
     }
+
+    const batchClose = el('button', 'secondary', '批量关闭');
+    batchClose.type = 'button';
   const grid = new LayoutTable('purchase-orders', purchaseOrderFields, [
       ['查看', row => showPurchaseOrder(row, code => updateStatus(row.billId, code))],
       ['整单关闭', row => confirmPurchaseOrderClose(row, closedStatus => {
@@ -278,8 +314,46 @@ function renderPurchaseOrders(content) {
           status.className = 'muted';
           status.textContent = '采购单 ' + row.billId + ' 已关闭';
       }), undefined, 'secondary', row => !closablePurchaseOrderStatuses.has(row.statusCode)]
-  ], {pinnedColumns: 2, filename: () => purchaseExportFilename('采购单管理', grid)});
+  ], {pinnedColumns: 2, selectionButton: batchClose, filename: () => purchaseExportFilename('采购单管理', grid)});
+    grid.clearSelection.after(batchClose);
   content.append(panel, grid.root);
+
+    batchClose.onclick = () => {
+        const selected = [...grid.selected];
+        if (!selected.length) return;
+        if (!selected.every(row => closablePurchaseOrderStatuses.has(row.statusCode))) {
+            status.className = 'error-message';
+            status.textContent = purchaseCloseStatusMessage;
+            return;
+        }
+        const billIds = [...new Set(selected.map(row => row.billId))];
+        const details = [el('p', '', '将向供应商平台提交 ' + billIds.length + ' 张采购单的关闭请求。')];
+        showPurchaseCloseDialog({
+            titleText: '批量关闭采购单',
+            details,
+            progress: '正在提交批量关闭请求…',
+            supplierSignIn: true,
+            submitClose: closingReason => submitPurchaseBatchClose(billIds, closingReason),
+            onClosed: ({closedBillIds, issue}) => {
+                const closed = new Set(closedBillIds);
+                if (closed.size) {
+                    const keepSelected = [...grid.selected].filter(row => !closed.has(row.billId));
+                    for (const row of grid.rows) {
+                        if (closed.has(row.billId)) {
+                            row.statusCode = '70';
+                            row.status = purchaseOrderStatuses[70];
+                        }
+                    }
+                    const rows = resultStatus ? grid.rows.filter(row => row.statusCode === resultStatus) : grid.rows;
+                    grid.setRows(rows, null, grid.pagination.page);
+                    for (const row of keepSelected) grid.selected.add(row);
+                    grid.render();
+                }
+                status.className = issue ? 'error-message' : 'muted';
+                status.textContent = issue || '已关闭 ' + closed.size + ' 张采购单。';
+            }
+        });
+    };
 
   async function search() {
     if (query.disabled) return;

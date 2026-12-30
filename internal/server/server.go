@@ -33,7 +33,7 @@ var publicPaths = [...]string{
 	"/config-form.js",
 	"/change-bills.js",
 	"/purchase-orders.js",
-	"/pickers.js", "/logistics.js", "/level-stock.js", "/level-adjust.js", "/logistics-catalog.js", "/logistics-suppliers.js",
+	"/pickers.js", "/logistics.js", "/secondary-stock.js", "/level-stock.js", "/level-adjust.js", "/logistics-catalog.js", "/logistics-suppliers.js",
 	"/epc.js", "/consume.js", "/consumption-summary.js", "/stock-classification.js",
 	"/soap.js", "/scheduled-tasks.js",
 	"/xlsx.full.min.js",
@@ -172,6 +172,9 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("POST /api/epc/pair", s.epcPair)
 	mux.HandleFunc("GET /api/epc/scan", s.epcScan)
 	mux.HandleFunc("POST /api/epc/scan", s.epcScan)
+	mux.HandleFunc("GET /api/secondary-stock", s.secondaryStock)
+	mux.HandleFunc("GET /api/secondary-stock/options", s.secondaryStockOptions)
+	mux.HandleFunc("GET /api/secondary-stock/inventory", s.secondaryStockInventory)
 	mux.HandleFunc("GET /api/level-stock", s.levelStock)
 	mux.HandleFunc("POST /api/level-adjust/query", s.levelAdjust)
 	mux.HandleFunc("POST /api/level-adjust/save", s.levelAdjust)
@@ -187,6 +190,7 @@ func newHandler(c config.Config, store *session.Store, updater *update.Manager, 
 	mux.HandleFunc("GET /api/purchase-orders/suppliers", s.purchaseOrders)
 	mux.HandleFunc("GET /api/purchase-orders/{billID}", s.purchaseOrders)
 	mux.HandleFunc("POST /api/purchase-orders/{billID}/close", s.closePurchaseOrder)
+	mux.HandleFunc("POST /api/purchase-orders/batch-close", s.batchClosePurchaseOrders)
 	mux.HandleFunc("POST /api/purchase-orders/{billID}/lines/{lineID}/close", s.closePurchaseOrder)
 	mux.HandleFunc("GET /api/table-layout/{id}", s.tableLayout)
 	mux.HandleFunc("PUT /api/table-layout/{id}", s.tableLayout)

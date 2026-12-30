@@ -45,6 +45,7 @@ func (p *supplierProxy) request(r *http.Request, resource, id string, login *spd
 		req.URL.RawQuery = r.URL.RawQuery
 	}
 	req.ContentLength = r.ContentLength
+	req.Header.Set("User-Agent", spd.DefaultUserAgent)
 	for _, name := range []string{"User-Agent", "Accept", "Accept-Language", "Content-Type", "X-JS-HASH", "X-Requested-With"} {
 		if value := r.Header.Get(name); value != "" {
 			req.Header.Set(name, value)
@@ -55,7 +56,7 @@ func (p *supplierProxy) request(r *http.Request, resource, id string, login *spd
 		req.Header.Set("Origin", supplierOrigin)
 	}
 	if login != nil {
-		return p.do(id, req, login)
+		return p.do(id, req, login, p.client)
 	}
 	return p.client.Do(req)
 }

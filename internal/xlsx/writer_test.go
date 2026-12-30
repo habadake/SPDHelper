@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 )
 
 func workbookParts(t *testing.T, cols []string, rows [][]string) map[string]string {
@@ -15,6 +16,11 @@ func workbookParts(t *testing.T, cols []string, rows [][]string) map[string]stri
 	if e := Write(&buffer, cols, rows); e != nil {
 		t.Fatal(e)
 	}
+	return readWorkbookParts(t, &buffer)
+}
+
+func readWorkbookParts(t *testing.T, buffer *bytes.Buffer) map[string]string {
+	t.Helper()
 	archive, e := zip.NewReader(bytes.NewReader(buffer.Bytes()), int64(buffer.Len()))
 	if e != nil {
 		t.Fatal(e)
@@ -43,6 +49,35 @@ func workbookParts(t *testing.T, cols []string, rows [][]string) map[string]stri
 		}
 	}
 	return parts
+}
+
+func TestInventoryPrintLayout(t *testing.T) {
+	var workbook bytes.Buffer
+	rows := [][]string{{"001", "无菌纱布", "5cm", "厂家", "供应商", "1", ""}}
+	date := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	if err := WriteInventory(&workbook, rows, date); err != nil {
+		t.Fatal(err)
+	}
+	parts := readWorkbookParts(t, &workbook)
+	for part, expected := range map[string][]string{
+		"xl/workbook.xml": {`<definedName name="_xlnm.Print_Titles" localSheetId="0">'盘点表'!$1:$1</definedName>`},
+		"xl/styles.xml":   {`numFmtId="0"`, `wrapText="1"`},
+		"xl/worksheets/sheet1.xml": {
+			`<pageSetUpPr fitToPage="1"/>`,
+			`paperSize="9" orientation="portrait" fitToWidth="1" fitToHeight="0"`,
+			`&amp;L盘点人签名：__________&amp;R打印时间：2026-01-02`,
+			`&amp;C第 &amp;P 页 / 共 &amp;N 页`,
+			`r="A2" s="0" t="inlineStr"><is><t xml:space="preserve">001</t>`,
+			`r="F2" s="2"><v>1</v>`,
+			`r="G2" s="0" t="inlineStr"><is><t xml:space="preserve"></t>`,
+		},
+	} {
+		for _, value := range expected {
+			if !strings.Contains(parts[part], value) {
+				t.Errorf("%s 缺少 %s", part, value)
+			}
+		}
+	}
 }
 
 func TestWorkbookTextSafetyAndStructure(t *testing.T) {

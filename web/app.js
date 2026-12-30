@@ -8,7 +8,8 @@ const modules = [
               items: [['goods', '耗材维护', '按耗材资料与业务状态组合筛选，支持导出全部查询结果。'], ['change-bills', '产品变更单管理', '查询和处理产品变更单'], ['change-details', '产品变更明细', '按产品和生效时间查询、导出变更明细']]
           },
           {
-              name: '三级库管理', items: [
+            name: '库存管理', items: [
+              ['secondary-stock', '二级库存管理', '查询和导出二级库存明细'],
                   ['level-stock', '三级库库存查询', '按科室和物资 ID 汇总三级库库存数量'],
                   ['level-adjust', '三级库平账', '核对三级库实际库存并生成平库单']
               ]
@@ -415,6 +416,7 @@ function renderPage(content, selected) {
   else if (selected[0] === 'summary') renderConsumptionSummary(content);
   else if (selected[0] === 'consumption-detail') renderConsumptionReport(content,true);
   else if (selected[0] === 'stock-in' || selected[0] === 'stock-out') renderStockReport(content,selected[0] === 'stock-in' ? 'in' : 'out');
+  else if (selected[0] === 'secondary-stock') renderSecondaryStock(content);
   else if (selected[0] === 'level-stock') renderLevelStock(content);
   else if (selected[0] === 'level-adjust') renderLevelAdjust(content);
   else if (selected[0] === 'logistics-catalog') renderLogisticsCatalog(content);

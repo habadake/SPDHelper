@@ -670,6 +670,12 @@ select {
   padding: 0 10px
 }
 
+#filter-temporary,
+#filter-volume,
+.secondary-stock-filters > .filter-field > select {
+    width: 88px;
+}
+
 select.full-width-select {
   width: 100%
 }
@@ -2322,6 +2328,20 @@ select:focus {
   padding:16px 20px 20px;
   margin:0;
   min-width:0;
+}
+
+.secondary-stock-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+}
+
+.secondary-stock-filters > .filter-field {
+    flex: 1 1 12rem;
+}
+
+.secondary-stock-filters > .filter-field:has(> select) {
+    flex: 0 1 88px;
 }
 
 .logistics-document-type {
