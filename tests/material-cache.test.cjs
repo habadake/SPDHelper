@@ -716,33 +716,29 @@ test('catalog dialog edits all quotes as a draft and saves them together',async(
  ]}]);
 });
 
-test('采购单批量关闭跳过本地已完成和已关闭单据，并显示批次进度及未确认结果', async () => {
+test('采购单批量关闭要求所选状态全部有效，并一次提交跨页选择', async () => {
     const h = pageHarness();
     await settle();
     const page = new Element('section');
     page.root = true;
-    const targets = Array.from({length: 102}, (_, i) => ({billId: 'PO' + i, status: i === 101 ? 10 : 20}));
-    const records = [{billId: 'DONE', status: 60}, {billId: 'CLOSED', status: 70}, ...targets];
+    const supported = [20, 30, 40, 50];
+    const targets = Array.from({length: 52}, (_, i) => ({billId: 'PO' + i, status: supported[i % supported.length]}));
+    const records = [{billId: 'DONE', status: 60}, ...targets];
     const calls = [];
-    h.context.api = async url => {
+    let finish;
+    h.context.api = async (url, options) => {
         if (url === '/api/purchase-orders') return records;
         if (url === '/api/purchase-orders/suppliers') return {suppliers: []};
         if (url === '/api/table-layout/purchase-orders') return null;
+        if (url === '/api/purchase-orders/batch-close') {
+            assert.equal(options.method, 'POST');
+            assert.ok(options.timeoutMs > 5 * 60 * 1000);
+            calls.push(JSON.parse(options.body));
+            return new Promise(resolve => {
+                finish = resolve;
+            });
+        }
         assert.fail(url);
-    };
-    let stream;
-    h.context.TextDecoder = TextDecoder;
-    h.context.fetch = async (url, options) => {
-        assert.equal(url, '/api/purchase-orders/batch-close');
-        assert.equal(options.headers.Accept, 'application/x-ndjson');
-        calls.push(JSON.parse(options.body));
-        return new Response(new ReadableStream({
-            start(controller) {
-                stream = controller;
-            }
-        }), {
-            headers: {'Content-Type': 'application/x-ndjson'}
-        });
     };
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/purchase-orders.js'), 'utf8'), h.context);
     h.context.renderPurchaseOrders(page);
@@ -750,92 +746,49 @@ test('采购单批量关闭跳过本地已完成和已关闭单据，并显示�
     const [filters, grid] = page.children;
     const toolbar = grid.children[0];
     const batch = toolbar.children.find(button => button.textContent === '批量关闭');
-    assert.equal(toolbar.children[toolbar.children.indexOf(batch) - 1].textContent, '清空选择');
     assert.equal(batch.disabled, true);
     const message = filters.querySelectorAll('span').find(node => node.attributes.get('role') === 'status');
-    const firstPageRows = grid.querySelectorAll('tbody')[0].children;
-    for (const row of firstPageRows.slice(0, 2)) {
-        const check = row.querySelectorAll('input')[0];
-        check.checked = true;
-        check.onchange();
-    }
-    batch.onclick();
-    assert.equal(calls.length, 0);
-    assert.equal(h.content.querySelectorAll('dialog').length, 0);
-    assert.match(message.textContent, /已跳过 2 张/);
     const selectAll = toolbar.querySelectorAll('input')[0];
     selectAll.checked = true;
     selectAll.onchange();
     batch.onclick();
+    assert.equal(calls.length, 0);
+    assert.equal(h.content.querySelectorAll('dialog').length, 0);
+    assert.match(message.textContent, /只能对已提交、部分确认、全部确认、部分收货/);
+
+    const firstRow = grid.querySelectorAll('tbody')[0].children[0];
+    const check = firstRow.querySelectorAll('input')[0];
+    check.checked = false;
+    check.onchange();
+    batch.onclick();
     const dialog = h.content.querySelectorAll('dialog').at(-1);
     const form = dialog.querySelectorAll('form')[0];
-    assert.ok(form.querySelectorAll('p').some(node => node.textContent.includes('已跳过 2 张')));
-    form.querySelectorAll('textarea')[0].value = '测试原因';
+    const reason = form.querySelectorAll('textarea')[0];
+    reason.value = '测试原因';
     const submitted = form.onsubmit({
         preventDefault() {
         }
     });
     await settle();
     assert.deepEqual(calls, [{billIds: targets.map(row => row.billId), closingReason: '测试原因'}]);
-    const messageInDialog = form.querySelectorAll('p').find(node => node.attributes.get('role') === 'status');
-    const bar = form.querySelectorAll('progress')[0];
     assert.equal(dialog.open, true);
-    assert.equal(bar.hidden, false);
-    const send = event => stream.enqueue(Buffer.from(JSON.stringify(event) + '\n'));
-    send({progress: {batch: 1, totalBatches: 3, batchSize: 50, totalOrders: 102, skipped: 0}});
-    await settle();
-    assert.match(messageInDialog.textContent, /第 1 \/ 3 批.*已跳过 2 张/);
-    assert.equal(bar.value, '0');
-    assert.equal(bar.max, 3);
-    const closedBillIds = targets.slice(0, 50).map(row => row.billId);
-    const next = Buffer.from(JSON.stringify({
-        progress: {
-            batch: 2,
-            totalBatches: 3,
-            batchSize: 50,
-            totalOrders: 102,
-            skipped: 0,
-            closedBillIds
-        }
-    }) + '\n');
-    stream.enqueue(next.subarray(0, 30));
-    await settle();
-    assert.equal(bar.value, '0');
-    stream.enqueue(next.subarray(30));
-    await settle();
-    assert.match(messageInDialog.textContent, /第 2 \/ 3 批.*已关闭 50 \/ 102 张/);
-    assert.equal(bar.value, '1');
-    send({result: {closedBillIds, skipped: 1, issue: '第 2 批关闭未确认（49 张）。供应商平台响应超时。', remaining: 2}});
+    assert.equal(reason.disabled, true);
+    assert.match(form.querySelectorAll('p').find(node => node.attributes.get('role') === 'status').textContent, /正在提交/);
+    finish({closedBillIds: targets.map(row => row.billId)});
     await submitted;
-    assert.match(message.textContent, /已关闭 50 张，已跳过 3 张/);
-    assert.match(message.textContent, /第 2 批关闭未确认/);
-    assert.match(message.textContent, /还有 2 张采购单尚未提交/);
+    assert.match(message.textContent, /已关闭 52 张采购单/);
     assert.equal(grid.querySelectorAll('td').filter(cell => cell.textContent === '已关闭').length, 49);
 });
 
-test('采购单批量关闭进度断开后仍保留供应商已确认的单号', async () => {
-    const billIds = Array.from({length: 51}, (_, i) => 'PO' + i);
-    const confirmed = billIds.slice(0, 49);
-    const event = {
-        progress: {
-            batch: 2,
-            totalBatches: 2,
-            batchSize: 1,
-            totalOrders: 51,
-            skipped: 1,
-            closedBillIds: confirmed
-        }
-    };
+test('采购单批量关闭连接中断时提示重新查询状态', async () => {
     const context = vm.createContext({
-        TextDecoder, fetch: async () => new Response(JSON.stringify(event) + '\n', {
-            headers: {'Content-Type': 'application/x-ndjson'}
-        })
+        api: async () => {
+            throw new Error('连接中断');
+        }
     });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../web/purchase-orders.js'), 'utf8'), context);
-    const result = await context.submitPurchaseBatchClose(billIds, '', () => {
-    });
-    assert.deepEqual([...result.closedBillIds], confirmed);
-    assert.equal(result.skipped, 1);
+    const result = await context.submitPurchaseBatchClose(['PO1', 'PO2'], '');
+    assert.deepEqual([...result.closedBillIds], []);
     assert.match(result.issue, /请重新查询采购单状态/);
 });
 

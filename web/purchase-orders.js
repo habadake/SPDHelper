@@ -8,8 +8,7 @@ const purchaseOrderStatuses = {
 const purchaseLineStatuses = {0: '未确认', 10: '已确认', 15: '部分发货', 16: '全部发货', 20: '已收货', 30: '已关闭'};
 const purchaseOrderModes = {10: '低值采购', 20: '高值采购', 30: '办公用品', 40: '手术包', 50: '灭菌包', 60: '试剂'};
 const closablePurchaseOrderStatuses = new Set(['20', '30', '40', '50']);
-const purchaseCloseBatchSize = 50;
-const purchaseCloseStreamType = 'application/x-ndjson';
+const purchaseCloseStatusMessage = '只能对已提交、部分确认、全部确认、部分收货的采购单进行关闭。';
 
 const purchaseOrderFields = [
   ['billId', '采购单号', 165, true], ['status', '状态', 100, true],
@@ -97,64 +96,25 @@ function confirmPurchaseOrderClose(row, onClosed, line = null) {
     });
 }
 
-async function submitPurchaseBatchClose(billIds, closingReason, onProgress) {
-    const confirmed = [];
-    let skipped = 0;
-    let reader;
+async function submitPurchaseBatchClose(billIds, closingReason) {
+    const issue = '批量关闭结果未完整返回，请重新查询采购单状态后再操作。';
     try {
-        const response = await fetch('/api/purchase-orders/batch-close', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: {'Content-Type': 'application/json', Accept: purchaseCloseStreamType},
-            body: JSON.stringify({billIds, closingReason})
+        const result = await api('/api/purchase-orders/batch-close', {
+            method: 'POST', body: JSON.stringify({billIds, closingReason}),
+            // Allow time for session validation and the local query before the supplier request.
+            timeoutMs: 13 * 60 * 1000
         });
-        if (!response.ok) {
-            const error = await response.json().catch(() => ({}));
-            throw Object.assign(new Error(error.message || '批量关闭请求失败'), {status: response.status});
-        }
-        if (response.headers.get('Content-Type')?.split(';')[0] !== purchaseCloseStreamType) {
-            const result = await response.json();
-            if (Array.isArray(result.closedBillIds)) return result;
-            throw new Error('批量关闭结果无效');
-        }
-
-        reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        while (true) {
-            const {done, value} = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, {stream: true});
-            const lines = buffer.split('\n');
-            buffer = lines.pop();
-            for (const line of lines) {
-                const {progress, result, error} = JSON.parse(line);
-                if (error) throw Object.assign(new Error(error.message), {status: error.status});
-                if (result) return result;
-                if (progress) {
-                    confirmed.push(...(progress.closedBillIds || []));
-                    skipped = progress.skipped;
-                    onProgress(progress, confirmed.length);
-                }
-            }
-        }
+        if (Array.isArray(result.closedBillIds)) return result;
     } catch (error) {
         if (error.status) throw error;
-    } finally {
-        if (reader) await reader.cancel().catch(() => {
-        });
     }
-    return {
-        closedBillIds: confirmed, skipped,
-        issue: '批量关闭结果未完整返回，请重新查询采购单状态后再操作。'
-    };
+    return {closedBillIds: [], issue};
 }
 
 function showPurchaseCloseDialog({
                                      titleText,
                                      details,
                                      progress,
-                                     showBatchProgress,
                                      supplierSignIn,
                                      submitClose,
                                      onClosed
@@ -177,12 +137,6 @@ function showPurchaseCloseDialog({
     message.setAttribute('role', 'status');
     message.hidden = true;
     body.append(...details, field);
-    const batchProgress = showBatchProgress ? el('progress', 'material-change-progress') : null;
-    if (batchProgress) {
-        batchProgress.setAttribute('aria-label', '采购单批次关闭进度');
-        batchProgress.hidden = true;
-        body.append(batchProgress);
-    }
     body.append(message);
 
     const footer = el('div', 'material-dialog-footer');
@@ -214,20 +168,10 @@ function showPurchaseCloseDialog({
         message.hidden = false;
         message.className = 'muted';
         message.textContent = progress;
-        if (batchProgress) batchProgress.hidden = false;
         let result;
         try {
-            result = await submitClose(closingReason, (update, closedCount) => {
-                batchProgress.max = update.totalBatches;
-                batchProgress.value = update.batch - 1;
-                message.textContent = `正在关闭第 ${update.batch} / ${update.totalBatches} 批（本批 ${update.batchSize} 张），` +
-                    `已关闭 ${closedCount} / ${update.totalOrders} 张，已跳过 ${update.skipped} 张。`;
-            });
+            result = await submitClose(closingReason);
         } catch (error) {
-            if (batchProgress) {
-                batchProgress.hidden = true;
-                batchProgress.removeAttribute('value');
-            }
             message.className = 'error-message';
             message.textContent = error.message;
             signIn.hidden = !supplierSignIn || error.status !== 428;
@@ -377,28 +321,20 @@ function renderPurchaseOrders(content) {
     batchClose.onclick = () => {
         const selected = [...grid.selected];
         if (!selected.length) return;
-        const targets = selected.filter(row => row.statusCode !== '60' && row.statusCode !== '70');
-        const skippedInTable = selected.length - targets.length;
-        if (!targets.length) {
-            status.className = 'muted';
-            status.textContent = '所选采购单均为已完成或已关闭，已跳过 ' + skippedInTable + ' 张。';
+        if (!selected.every(row => closablePurchaseOrderStatuses.has(row.statusCode))) {
+            status.className = 'error-message';
+            status.textContent = purchaseCloseStatusMessage;
             return;
         }
-        const billIds = [...new Set(targets.map(row => row.billId))];
-        const details = [el('p', '', '将向供应商平台提交 ' + billIds.length + ' 张采购单的关闭请求，每批最多 ' + purchaseCloseBatchSize + ' 张。')];
-        if (skippedInTable) {
-            details.push(el('p', 'muted', '已跳过 ' + skippedInTable + ' 张已完成或已关闭的采购单。'));
-        }
+        const billIds = [...new Set(selected.map(row => row.billId))];
+        const details = [el('p', '', '将向供应商平台提交 ' + billIds.length + ' 张采购单的关闭请求。')];
         showPurchaseCloseDialog({
             titleText: '批量关闭采购单',
             details,
             progress: '正在提交批量关闭请求…',
-            showBatchProgress: true,
             supplierSignIn: true,
-            submitClose: (closingReason, onProgress) => submitPurchaseBatchClose(billIds, closingReason, (update, closedCount) => {
-                onProgress({...update, skipped: update.skipped + skippedInTable}, closedCount);
-            }),
-            onClosed: ({closedBillIds, skipped, issue, remaining}) => {
+            submitClose: closingReason => submitPurchaseBatchClose(billIds, closingReason),
+            onClosed: ({closedBillIds, issue}) => {
                 const closed = new Set(closedBillIds);
                 if (closed.size) {
                     const keepSelected = [...grid.selected].filter(row => !closed.has(row.billId));
@@ -414,10 +350,7 @@ function renderPurchaseOrders(content) {
                     grid.render();
                 }
                 status.className = issue ? 'error-message' : 'muted';
-                const summary = ['已关闭 ' + closed.size + ' 张，已跳过 ' + (skipped + skippedInTable) + ' 张。'];
-                if (issue) summary.push(issue);
-                if (remaining) summary.push('还有 ' + remaining + ' 张采购单尚未提交。');
-                status.textContent = summary.join(' ');
+                status.textContent = issue || '已关闭 ' + closed.size + ' 张采购单。';
             }
         });
     };

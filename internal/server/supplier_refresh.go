@@ -10,7 +10,7 @@ import (
 
 // do is shared by the frame and server-side supplier requests. A transport
 // failure or business error is never sufficient reason to repeat a write.
-func (p *supplierProxy) do(id string, req *http.Request, login *spd.SupplierSession) (*http.Response, error) {
+func (p *supplierProxy) do(id string, req *http.Request, login *spd.SupplierSession, client *http.Client) (*http.Response, error) {
 	if req.URL.Scheme != "https" || "https://"+req.URL.Host != supplierOrigin || req.URL.User != nil {
 		return nil, spd.ErrUnavailable
 	}
@@ -21,7 +21,7 @@ func (p *supplierProxy) do(id string, req *http.Request, login *spd.SupplierSess
 		}
 	}
 	login.Authorize(req)
-	res, err := p.client.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (p *supplierProxy) do(id string, req *http.Request, login *spd.SupplierSess
 			return nil, spd.ErrUnavailable
 		}
 		login.Authorize(retry)
-		res, err = p.client.Do(retry)
+		res, err = client.Do(retry)
 		if err != nil {
 			return nil, err
 		}

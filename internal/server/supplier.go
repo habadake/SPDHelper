@@ -56,7 +56,7 @@ func (p *supplierProxy) request(r *http.Request, resource, id string, login *spd
 		req.Header.Set("Origin", supplierOrigin)
 	}
 	if login != nil {
-		return p.do(id, req, login)
+		return p.do(id, req, login, p.client)
 	}
 	return p.client.Do(req)
 }

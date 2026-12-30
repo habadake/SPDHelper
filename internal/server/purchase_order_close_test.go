@@ -98,6 +98,10 @@ func TestClosePurchaseOrder(t *testing.T) {
 			var paths []string
 			s.supplier.client.Transport = supplierTransport(func(r *http.Request) (*http.Response, error) {
 				paths = append(paths, r.URL.Path)
+				deadline, ok := r.Context().Deadline()
+				if remaining := time.Until(deadline); !ok || remaining <= 89*time.Second || remaining > 90*time.Second {
+					t.Fatalf("single order request deadline = %v, want 90 seconds", remaining)
+				}
 				if r.Method != http.MethodPost || r.Header.Get("X-US") != "supplier" || r.Header.Get("X-APP-CODE") != spd.SupplierAppCode || r.Header.Get("X-JS-HASH") == "" {
 					t.Fatal("request did not use the supplier session and POST protocol")
 				}
@@ -160,18 +164,15 @@ func TestBatchClosePurchaseOrders(t *testing.T) {
 	}))
 	defer validation.Close()
 	for _, tc := range []struct {
-		name        string
-		streaming   bool
-		failBatch   int
-		failStatus  int
-		wantSizes   []int
-		wantClosed  int
-		wantPending int
+		name, lastStatus, response string
+		omitLast                   bool
+		wantStatus, wantCalls      int
 	}{
-		{name: "JSON response", wantSizes: []int{49, 50, 5}, wantClosed: 104},
-		{name: "all batches succeed", streaming: true, wantSizes: []int{49, 50, 5}, wantClosed: 104},
-		{name: "second batch fails", streaming: true, failBatch: 2, failStatus: 502, wantSizes: []int{49, 50}, wantClosed: 49, wantPending: 5},
-		{name: "first batch needs supplier login", streaming: true, failBatch: 1, failStatus: 401, wantSizes: []int{49}},
+		{name: "all selected orders in one request", lastStatus: "50", response: `{"code":0}`, wantStatus: 200, wantCalls: 1},
+		{name: "local status disallows closing", lastStatus: "60", wantStatus: 409},
+		{name: "local order outside scope", omitLast: true, wantStatus: 409},
+		{name: "supplier rejects closure", lastStatus: "40", response: `{"code":1,"msg":"采购单已被处理"}`, wantStatus: 409, wantCalls: 1},
+		{name: "unknown closure result", lastStatus: "30", response: `{}`, wantStatus: 200, wantCalls: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
@@ -186,134 +187,79 @@ func TestBatchClosePurchaseOrders(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			billIDs := make([]string, 105)
-			for i := range billIDs {
-				billIDs[i] = fmt.Sprintf("PO%03d", i)
-			}
-			var scopedBillIDs []string
+
+			billIDs := make([]string, 52)
+			args := []driver.Value{"hospital", "user", "user"}
+			dbRows := sqlmock.NewRows([]string{"id", "json"})
 			var expectedRows []purchaseCloseRow
-			var reads []func()
-			for group := range slices.Chunk(billIDs, 50) {
-				args := []driver.Value{"hospital", "user", "user"}
-				dbRows := sqlmock.NewRows([]string{"id", "json"})
-				for _, billID := range group {
-					args = append(args, billID)
-					status := 50
-					switch billID {
-					case "PO000":
-						status = 60
-					case "PO001":
-						status = 70
-					case "PO002": // Omitted by the scoped database read.
+			for i := range billIDs {
+				billID := fmt.Sprintf("PO%03d", i)
+				billIDs[i] = billID
+				args = append(args, billID)
+				status := "20"
+				if i == len(billIDs)-1 {
+					if tc.omitLast {
 						continue
 					}
-					source := fmt.Sprintf(`{
-				"billRelationJson":null,"billType":null,"id":null,"billId":%q,
-				"purchaseComId":null,"recOrgName":"测试医院","provName":"测试供应商",
-				"status":%d,"sumAmount":107111.01,"version":null,"closingReason":"",
-				"fillDate":"2025-09-01 16:03:04","lastUpdateDt":"2025-09-04 09:50:26",
-				"purMode":60,"inSettlement":0,"purchaseList":null,"subPurMode":null,
-				"branchId":"hospital-25","statusList":null
-			}`, billID, status)
-					dbRows.AddRow(billID, source)
-					var row purchaseCloseRow
-					if err := json.Unmarshal([]byte(source), &row); err != nil {
-						t.Fatal(err)
-					}
-					row["closingReason"] = json.RawMessage(`"批量关闭原因"`)
-					scopedBillIDs = append(scopedBillIDs, billID)
-					expectedRows = append(expectedRows, row)
+					status = tc.lastStatus
 				}
-				reads = append(reads, func() {
-					mock.ExpectQuery(`SELECT p.id, JSON_OBJECT\( .*FROM purchase p .*WHERE p.purchase_company_id = .*NOT EXISTS .*p.bill_id IN \(`).
-						WithArgs(args...).WillReturnRows(dbRows)
-				})
+				source := fmt.Sprintf(`{"id":null,"billId":%q,"status":%s,"closingReason":"","version":1234567890123456789}`, billID, status)
+				dbRows.AddRow(billID, source)
+				var row purchaseCloseRow
+				if err := json.Unmarshal([]byte(source), &row); err != nil {
+					t.Fatal(err)
+				}
+				expectedRows = append(expectedRows, row)
 			}
-			reads[0]()
-			var writes, submitted int
-			w := httptest.NewRecorder()
-			var progressBytes int
+			expectedRows[0]["closingReason"] = json.RawMessage(`"批量关闭原因"`)
+			mock.ExpectQuery(`SELECT p.id, JSON_OBJECT\( .*FROM purchase p .*WHERE p.purchase_company_id = .*NOT EXISTS .*p.bill_id IN \(`).
+				WithArgs(args...).WillReturnRows(dbRows)
+
+			var calls int
 			s.supplier.client.Transport = supplierTransport(func(r *http.Request) (*http.Response, error) {
-				if r.Method != http.MethodPost || r.URL.String() != "https://spdhw.cmic.com.cn/spdHDIService/order/purchase/getBatchclosePur" {
+				calls++
+				deadline, ok := r.Context().Deadline()
+				if remaining := time.Until(deadline); !ok || remaining <= 299*time.Second || remaining > 5*time.Minute {
+					t.Fatalf("batch request deadline = %v, want 5 minutes", remaining)
+				}
+				if r.Method != http.MethodPost || r.URL.Path != purchaseClosePath || r.Header.Get("X-US") != "supplier" {
 					t.Fatalf("unexpected upstream request: %s %s", r.Method, r.URL)
 				}
 				var rows []purchaseCloseRow
-				if err := json.NewDecoder(r.Body).Decode(&rows); err != nil || writes >= len(tc.wantSizes) || len(rows) != tc.wantSizes[writes] {
-					t.Fatalf("upstream request %d contained %d orders, decode error: %v", writes+1, len(rows), err)
+				if err := json.NewDecoder(r.Body).Decode(&rows); err != nil || !reflect.DeepEqual(rows, expectedRows) {
+					t.Fatalf("unexpected close payload: %d rows, decode error: %v", len(rows), err)
 				}
-				if !reflect.DeepEqual(rows, expectedRows[submitted:submitted+len(rows)]) {
-					t.Fatalf("upstream request %d changed order data or closing reason", writes+1)
-				}
-				if tc.streaming {
-					var event purchaseBatchCloseEvent
-					var lastClosed []string
-					var skipped int
-					if writes > 0 {
-						lastClosed = scopedBillIDs[submitted-tc.wantSizes[writes-1] : submitted]
-						skipped = 1
-					}
-					want := &purchaseBatchCloseProgress{
-						Batch: writes + 1, TotalBatches: 3, BatchSize: min(50, len(billIDs)-writes*50),
-						TotalOrders: len(billIDs), Skipped: skipped, ClosedBillIDs: lastClosed,
-					}
-					if !w.Flushed || json.Unmarshal(w.Body.Bytes()[progressBytes:], &event) != nil || !reflect.DeepEqual(event.Progress, want) {
-						t.Fatalf("progress was not flushed before request %d: %s", writes+1, w.Body)
-					}
-					progressBytes = w.Body.Len()
-					w.Flushed = false
-				}
-				submitted += len(rows)
-				writes++
 				upstream := httptest.NewRecorder()
-				if writes == tc.failBatch {
-					upstream.WriteHeader(tc.failStatus)
-				} else {
-					io.WriteString(upstream, `{"code":0}`)
-					// The next group is read only after posting the current group.
-					if writes < len(reads) {
-						reads[writes]()
-					}
-				}
+				io.WriteString(upstream, tc.response)
 				response := upstream.Result()
 				response.Request = r
 				return response, nil
 			})
-			body, _ := json.Marshal(map[string]any{"billIds": billIDs, "closingReason": "批量关闭原因"})
+			// Repeated selection must not submit the same order twice.
+			body, _ := json.Marshal(map[string]any{"billIds": append(billIDs, billIDs[0]), "closingReason": "批量关闭原因"})
 			req := httptest.NewRequest(http.MethodPost, "/api/purchase-orders/batch-close", strings.NewReader(string(body)))
 			req.AddCookie(&http.Cookie{Name: cookieName, Value: sessionID})
-			if tc.streaming {
-				req.Header.Set("Accept", purchaseCloseStreamType)
-			}
+			w := httptest.NewRecorder()
 			s.ServeHTTP(w, req)
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Fatal(err)
 			}
-			if w.Code != http.StatusOK || writes != len(tc.wantSizes) {
-				t.Fatalf("batch response: %d %s, %d writes", w.Code, w.Body, writes)
+			if w.Code != tc.wantStatus || calls != tc.wantCalls {
+				t.Fatalf("batch response: %d %s, %d upstream calls", w.Code, w.Body, calls)
+			}
+			if tc.wantStatus != http.StatusOK {
+				return
 			}
 			var result purchaseBatchCloseResult
-			if tc.streaming {
-				var event purchaseBatchCloseEvent
-				if !w.Flushed || w.Result().Header.Get("Content-Type") != purchaseCloseStreamType ||
-					json.Unmarshal(w.Body.Bytes()[progressBytes:], &event) != nil {
-					t.Fatalf("missing terminal event: %s", w.Body)
-				}
-				if tc.failStatus == http.StatusUnauthorized {
-					if event.Error == nil || event.Error.Status != http.StatusPreconditionRequired {
-						t.Fatalf("missing supplier login error: %s", w.Body)
-					}
-					return
-				}
-				if event.Result == nil {
-					t.Fatalf("missing batch result: %s", w.Body)
-				}
-				result = *event.Result
-			} else if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
 				t.Fatal(err)
 			}
-			if !slices.Equal(result.ClosedBillIDs, scopedBillIDs[:tc.wantClosed]) ||
-				result.Skipped != 1 || result.Remaining != tc.wantPending || (result.Issue != "") != (tc.failBatch != 0) {
-				t.Fatalf("batch result: %s", w.Body)
+			if tc.response == `{"code":0}` {
+				if !slices.Equal(result.ClosedBillIDs, billIDs) || result.Issue != "" {
+					t.Fatalf("unexpected success response: %s", w.Body)
+				}
+			} else if len(result.ClosedBillIDs) != 0 || result.Issue == "" {
+				t.Fatalf("unexpected unconfirmed response: %s", w.Body)
 			}
 		})
 	}
