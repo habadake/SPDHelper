@@ -218,6 +218,7 @@ func TestConfigSaveReloadsRunningServer(t *testing.T) {
 		{"GET", "/api/settings/config"},
 		{"GET", "/api/update/check"},
 		{"POST", "/api/update/install"},
+		{"POST", "/api/update/upload"},
 	} {
 		req := httptest.NewRequest(endpoint.method, "http://localhost:8080"+endpoint.path, nil)
 		req.RemoteAddr = "127.0.0.1:12345"
