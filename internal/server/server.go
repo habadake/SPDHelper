@@ -32,6 +32,7 @@ var publicPaths = [...]string{
 	"/app.js",
 	"/config-form.js",
 	"/change-bills.js",
+	"/workbook-export.js",
 	"/purchase-orders.js",
 	"/pickers.js", "/logistics.js", "/secondary-stock.js", "/level-stock.js", "/level-adjust.js", "/logistics-catalog.js", "/logistics-suppliers.js",
 	"/epc.js", "/consume.js", "/consumption-summary.js", "/stock-classification.js",

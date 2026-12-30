@@ -39,8 +39,7 @@ function renderSOAP(content) {
       const sheet = XLSX.utils.aoa_to_sheet([fields.map(field => field.label), ...values]);
       const book = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(book, sheet, '接口结果');
-      const timestamp = new Date().toLocaleString('sv-SE').replaceAll(/[-:]/g, '').replace(' ', '_');
-      XLSX.writeFile(book, `${selected.id}_${values.length}条_${timestamp}.xlsx`);
+        writeExportWorkbook(book, `${selected.id}_${values.length}条`);
     }
   });
   content.append(form, grid.root);

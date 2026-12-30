@@ -507,7 +507,9 @@ function renderMaterials(content){
     state.exporting=true;state.error='';notify();
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),380000);
     try{const response=await fetch('/api/materials/export-local',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:controller.signal});if(!response.ok){let errorPayload;try{errorPayload=await response.json();}catch{errorPayload={message:'导出失败，请稍后重试'};}throw Object.assign(new Error(errorPayload.message),{status:response.status});}
-      const blob=await response.blob();if(epoch!==state.epoch)return;const url=URL.createObjectURL(blob),a=el('a');a.href=url;const now=new Date(),pad=n=>String(n).padStart(2,'0');a.download='耗材导出表('+rows.length+'条)_'+now.getFullYear()+pad(now.getMonth()+1)+pad(now.getDate())+'_'+pad(now.getHours())+pad(now.getMinutes())+pad(now.getSeconds())+'.xlsx';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+        const blob = await response.blob();
+        if (epoch !== state.epoch) return;
+        downloadExportWorkbook(blob, '耗材导出表(' + rows.length + '条)');
     }catch(error){if(epoch!==state.epoch)return;if(error.status===401)showLogin(error.message);else state.error=error.message||'导出失败';}
     finally{clearTimeout(timer);if(epoch===state.epoch){state.exporting=false;notify();}}
   }

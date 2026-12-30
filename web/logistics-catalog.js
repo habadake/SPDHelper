@@ -416,7 +416,7 @@ async function openCatalogImport(content, kinds, onSaved) {
         const book = XLSX.utils.book_new(), sheet = XLSX.utils.aoa_to_sheet([catalogHeaders]);
         sheet['!cols'] = [24, 20, 28, 10, 24, 36, 14].map(wch => ({wch}));
         XLSX.utils.book_append_sheet(book, sheet, '后勤物资');
-        XLSX.writeFile(book, '后勤物资导入模板.xlsx');
+        writeExportWorkbook(book, '后勤物资导入模板');
     };
     const category = catalogChoiceFactory(catalogLeaves(kinds));
     let supplier;

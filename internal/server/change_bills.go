@@ -357,7 +357,6 @@ func (s *Server) tableExport(w http.ResponseWriter, r *http.Request) {
 		respond(w, 400, nil)
 		return
 	}
-	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	w.Header().Set("Content-Disposition", "attachment; filename=transit.xlsx")
+	setWorkbookHeaders(w, "transit")
 	_ = xlsx.Write(w, input.Columns, input.Rows)
 }

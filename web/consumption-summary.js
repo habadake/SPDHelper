@@ -16,13 +16,6 @@ function previousFinancialMonth(today = new Date()) {
   return [format(new Date(year,month-1,11)), format(new Date(year,month,10))];
 }
 
-function consumptionSummaryFilename(now = new Date(), detail = false) {
-  const digits = values => values.map(n=>String(n).padStart(2,'0')).join('');
-  const date = digits([now.getFullYear(),now.getMonth()+1,now.getDate()]);
-  const time = digits([now.getHours(),now.getMinutes(),now.getSeconds()]);
-  return (detail?'SPD消耗明细表_':'SPD消耗汇总表_')+date+'_'+time+'.xlsx';
-}
-
 function consumptionSummaryTotals(rows) {
   // SQL returns each group rounded to two places. Add integer hundredths.
   let qty=0, amount=0;
@@ -115,7 +108,7 @@ function renderConsumptionReport(content,detail) {
     ['kind18_content','十八类具体项',165],['volume','是否带量',100],['finance_classify','分类方式',130]
   ], [], {
       showSelectAll: false,
-      filename: consumptionSummaryFilename,
+      filename: 'SPD消耗汇总表.xlsx',
       exportRowNumbers: true,
       orderMigration: consumptionColumnOrderMigration
   });
@@ -222,7 +215,7 @@ function createConsumptionDetailGrid(queryID) {
     },
     async exportAll(fields) {
       const body=JSON.stringify({query_id:queryID(),fields:fields.map(f=>f.key)});
-      await exportReportWithProgress(grid,'/api/reports/consumption-detail/export',body,consumptionSummaryFilename(new Date(),true));
+        await exportReportWithProgress(grid, '/api/reports/consumption-detail/export', body, 'SPD消耗明细表.xlsx');
     }
   });
   grid.pagination.pageSize.append(new Option('500 条 / 页','500'));
@@ -247,8 +240,7 @@ async function exportReportWithProgress(grid,url,body,filename) {
     const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json','X-Report-Progress':id},body});
     if(!response.ok){const message=(await response.json().catch(()=>null))?.message||'报表导出失败';if(response.status===401)showLogin(message);throw new Error(message);}
     progressBar.value=progressBar.max;status.textContent='正在下载文件…';
-    const download=URL.createObjectURL(await response.blob()),link=el('a');
-    link.href=download;link.download=filename;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(download),1000);
+      await downloadTableWorkbook(response, filename);
   }finally{finished=true;clearTimeout(timer);status.remove();progressBar.remove();}
 }
 
@@ -275,7 +267,9 @@ function renderStockReport(content,direction) {
   let queryID="";
   const grid=new LayoutTable(id,columns,[],{showSelectAll:false,showFieldSettings:false,sortable:false,paginationMode:'server',
     async loadPage(page,page_size){if(!queryID)return {rows:[],total:0};try{return await api(endpoint,{method:'POST',body:JSON.stringify({query_id:queryID,page,page_size})});}catch(e){if(e.status===401)showLogin(e.message);throw e;}},
-    async exportAll(){const stamp=consumptionSummaryFilename(new Date(),true).replace('消耗明细表',title+'明细表');await exportReportWithProgress(grid,endpoint+'/export',JSON.stringify({query_id:queryID}),stamp);}
+      async exportAll() {
+          await exportReportWithProgress(grid, endpoint + '/export', JSON.stringify({query_id: queryID}), 'SPD' + title + '明细表.xlsx');
+      }
   });
   grid.lockedCount=columns.length;grid.pagination.pageSize.append(new Option('500 条 / 页','500'));
   const rangeLabel=el('span','muted');grid.controls.prepend(rangeLabel);content.append(form,grid.root);

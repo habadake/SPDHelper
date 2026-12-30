@@ -5,11 +5,9 @@ import (
 	"errors"
 	"io"
 	"log"
-	"mime"
 	"net/http"
 	"os"
 	"strconv"
-	"time"
 
 	"nimaime/spdhelper/internal/materials"
 	"nimaime/spdhelper/internal/xlsx"
@@ -203,8 +201,7 @@ func (s *Server) sendWorkbook(w http.ResponseWriter, name string, write func(io.
 		s.materialError(w, e)
 		return
 	}
-	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name + "_" + time.Now().Format("20060102_150405") + ".xlsx"}))
+	setWorkbookHeaders(w, name)
 	// Do not delegate conditional handling to ServeContent: every export is a new, authenticated snapshot.
 	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	_, _ = file.WriteTo(w)

@@ -117,7 +117,7 @@ function renderStockClassification(content) {
     }));
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, title);
-    XLSX.writeFile(book, `${title}_${resultMonth}.xlsx`);
+      writeExportWorkbook(book, `${title}_${resultMonth}`);
   };
   draw();
   supplier.load();

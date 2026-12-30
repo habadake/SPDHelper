@@ -42,9 +42,7 @@ function formatPurchaseDate(value) {
 }
 
 function purchaseExportFilename(title, grid) {
-  const [date, time] = purchaseTimestamp.format(new Date()).split(' ');
-  return title + '(' + (grid.selected.size || grid.rows.length) + '条)_' +
-    date.replaceAll('-', '') + '_' + time.replaceAll(':', '') + '.xlsx';
+    return title + '(' + (grid.selected.size || grid.rows.length) + '条)';
 }
 
 function purchaseOrderRow(row) {

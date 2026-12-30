@@ -115,8 +115,7 @@ function renderUserRoles(content) {
         ]);
         const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, sheet, '用户角色管理');
-        const stamp = new Date().toLocaleString('sv-SE').replace(/[-: ]/g, '');
-        XLSX.writeFile(book, `用户角色管理_${rows.length}条_${stamp}.xlsx`);
+        writeExportWorkbook(book, `用户角色管理_${rows.length}条`);
     }
 
     function filterRows() {

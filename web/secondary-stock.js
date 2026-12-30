@@ -124,7 +124,7 @@ function renderSecondaryStock(content) {
         }
         const book = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), title);
-        XLSX.writeFile(book, title + '.xlsx');
+        writeExportWorkbook(book, title);
     }
 
     content.append(form, grid.root);
